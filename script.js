@@ -4,6 +4,7 @@ const API = {
   GLOBAL: 'https://api.coinpaprika.com/v1/global',
   BINANCE_KLINES: 'https://api.binance.com/api/v3/klines',
   HASH_RATE: 'https://mempool.space/api/v1/mining/hashrate/3d',
+  HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
@@ -450,6 +451,22 @@ function calcRecommendation(indicators, weights) {
   if (indicators.mvrv && indicators.mvrv.hasData) {
     factors.push(add('⑩ MVRV Z', indicators.mvrv.signal, w.mvrv || 10));
   }
+  // Hash Ribbons (miner capitulation — strong cycle bottom signal)
+  if (indicators.hashRibbons && indicators.hashRibbons.hasData) {
+    const hrWeight = 14;
+    if (indicators.hashRibbons.justRecovered) {
+      totalScore += hrWeight; factors.push({ name: '⛏ Hash Ribbons BUY', signal: 'bullish', weight: hrWeight, contribution: hrWeight, urgent: true });
+      maxPossible += hrWeight;
+    } else if (indicators.hashRibbons.recovering) {
+      totalScore += hrWeight * 0.5; factors.push({ name: '⛏ Hash Ribbons Recovering', signal: 'bullish', weight: hrWeight, contribution: hrWeight * 0.5 });
+      maxPossible += hrWeight;
+    } else if (indicators.hashRibbons.capitulationStarted) {
+      totalScore -= hrWeight; factors.push({ name: '⛏ Hash Ribbons Capitulation', signal: 'bearish', weight: hrWeight, contribution: -hrWeight, urgent: true });
+      maxPossible += hrWeight;
+    } else {
+      factors.push(add('⛏ Hash Ribbons', indicators.hashRibbons.signal, hrWeight));
+    }
+  }
 
   const norm = ((totalScore + maxPossible) / (maxPossible * 2)) * 100;
   let action;
@@ -495,9 +512,107 @@ async function fetchHashRateSafe() {
     const r = await fetch(API.HASH_RATE);
     if (!r.ok) return '0';
     const d = await r.json();
-    // Mempool returns H/s; normalize to fmtHash units (X / 1e9 = EH/s)
     return d.currentHashrate ? Math.round(d.currentHashrate / 1e9).toString() : '0';
   } catch { return '0'; }
+}
+
+// ===== HASH RIBBONS (Miner Capitulation) =====
+async function fetchHashRate3M() {
+  try {
+    const r = await fetch(API.HASH_RATE_3M);
+    if (!r.ok) return [];
+    const d = await r.json();
+    return (d.hashrates || []).map(h => ({
+      ts: h.timestamp * 1000,
+      v: h.avgHashrate,
+    }));
+  } catch { return []; }
+}
+
+function calcHashRibbons(hrData) {
+  if (!hrData || hrData.length < 62) return { hasData: false, signal: 'neutral' };
+
+  const vals = hrData.map(h => h.v);
+  const n = vals.length;
+
+  function sma(arr, len) {
+    if (arr.length < len) return null;
+    return arr.slice(arr.length - len).reduce((a, b) => a + b, 0) / len;
+  }
+
+  const sma30 = sma(vals, 30);
+  const sma60 = sma(vals, 60);
+  if (!sma30 || !sma60) return { hasData: false, signal: 'neutral' };
+
+  const delta = sma30 - sma60;
+  const deltaPct = (delta / sma60) * 100;
+
+  // Check for capitulation: 30 SMA < 60 SMA
+  const isCapitulating = sma30 < sma60;
+
+  // Check for recovering: 30 SMA increasing for 3+ days while still below 60
+  let recovering = false;
+  if (isCapitulating && vals.length >= 33) {
+    const recent30 = vals.slice(vals.length - 3);
+    const older30 = vals.slice(vals.length - 6, vals.length - 3);
+    recovering = avg(recent30) > avg(older30);
+  }
+
+  // Check for recovered: current 30 SMA > 60 SMA, but was below recently
+  const prev30_10d = sma(vals.slice(0, vals.length - 10), 30) || sma30;
+  const prev60_10d = sma(vals.slice(0, vals.length - 10), 60) || sma60;
+  const justRecovered = !isCapitulating && prev30_10d < prev60_10d;
+
+  // Check capitulation start (30 crossed under 60 recently)
+  const prev30_3d = sma(vals.slice(0, vals.length - 3), 30) || sma30;
+  const prev60_3d = sma(vals.slice(0, vals.length - 3), 60) || sma60;
+  const capitulationStarted = isCapitulating && prev30_3d > prev60_3d;
+
+  // Determine status and signal
+  let status, signal, icon;
+  if (justRecovered) {
+    status = 'Recovered'; signal = 'bullish'; icon = '🟢';
+  } else if (recovering) {
+    status = 'Recovering'; signal = 'bullish'; icon = '🟡';
+  } else if (capitulationStarted) {
+    status = 'Capitulation Start'; signal = 'bearish'; icon = '🔴';
+  } else if (isCapitulating) {
+    status = 'Capitulation'; signal = 'bearish'; icon = '🔴';
+  } else {
+    status = 'Healthy'; signal = 'bullish'; icon = '🟢';
+  }
+
+  // Capitulation zone markers for timeline
+  const capitulationZones = [];
+  let inCap = false, capStart = -1;
+  for (let i = 30; i < n; i++) {
+    const s30 = sma(vals.slice(0, i + 1), 30);
+    const s60 = sma(vals.slice(0, i + 1), 60);
+    if (!s30 || !s60) continue;
+    if (s30 < s60 && !inCap) { inCap = true; capStart = i; }
+    else if (s30 >= s60 && inCap) { inCap = false; capitulationZones.push({ start: capStart, end: i, pctStart: (capStart / n) * 100, pctEnd: (i / n) * 100 }); }
+  }
+  if (inCap) capitulationZones.push({ start: capStart, end: n - 1, pctStart: (capStart / n) * 100, pctEnd: 100 });
+
+  // Current position in timeline
+  const positionPct = 100; // always at the right edge (current time)
+
+  return {
+    hasData: true,
+    sma30,
+    sma60,
+    delta,
+    deltaPct,
+    isCapitulating,
+    recovering,
+    justRecovered,
+    capitulationStarted,
+    status,
+    signal,
+    icon,
+    capitulationZones,
+    positionPct,
+  };
 }
 async function fetchMempoolSafe() {
   try { const r = await fetch(API.MEMPOOL); return r.ok ? await r.json() : { count: null }; }
@@ -570,7 +685,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -672,6 +787,46 @@ function renderUI(data) {
   if (markerEl) markerEl.style.left = posPct + '%';
   const fillEl = $('htFill');
   if (fillEl) fillEl.style.width = (posPct - 2) + '%';
+
+  // Hash Ribbons
+  if (hashRibbons && hashRibbons.hasData) {
+    const hrSig = $('hashRibbonsSignal');
+    if (hrSig) hrSig.textContent = hashRibbons.icon + ' ' + hashRibbons.status;
+    const hrStatusIcon = $('hrStatusIcon');
+    if (hrStatusIcon) hrStatusIcon.textContent = hashRibbons.icon;
+    const hrStatusLabel = $('hrStatusLabel');
+    if (hrStatusLabel) { hrStatusLabel.textContent = hashRibbons.status; hrStatusLabel.style.color = hashRibbons.signal === 'bullish' ? '#00ff88' : '#ff4444'; }
+    const hrSma30 = $('hrSma30');
+    if (hrSma30) hrSma30.textContent = (hashRibbons.sma30 / 1e18).toFixed(1) + ' EH/s';
+    const hrSma60 = $('hrSma60');
+    if (hrSma60) hrSma60.textContent = (hashRibbons.sma60 / 1e18).toFixed(1) + ' EH/s';
+    const hrDelta = $('hrDelta');
+    if (hrDelta) { hrDelta.textContent = (hashRibbons.deltaPct >= 0 ? '+' : '') + hashRibbons.deltaPct.toFixed(2) + '%'; hrDelta.style.color = hashRibbons.deltaPct >= 0 ? '#00ff88' : '#ff4444'; }
+
+    // Timeline — show capitulation zones
+    const capFill = $('hrtCapitulation');
+    if (capFill && hashRibbons.capitulationZones.length > 0) {
+      const lastZone = hashRibbons.capitulationZones[hashRibbons.capitulationZones.length - 1];
+      capFill.style.left = lastZone.pctStart + '%';
+      capFill.style.width = (lastZone.pctEnd - lastZone.pctStart) + '%';
+      capFill.style.display = 'block';
+    } else if (capFill) {
+      capFill.style.display = 'none';
+    }
+    const hrMarker = $('hrtMarker');
+    if (hrMarker) hrMarker.style.left = '98%';
+
+    // Event labels
+    const capLabel = document.querySelector('#hrHistory .hr-event:nth-child(1)');
+    const recLabel = document.querySelector('#hrHistory .hr-event:nth-child(2)');
+    const recoveredLabel = $('hrRecoveredEvent');
+    const buyLabel = $('hrBuyEvent');
+
+    if (capLabel) capLabel.className = 'hr-event' + (hashRibbons.isCapitulating && !hashRibbons.recovering ? ' active-capitulation' : '');
+    if (recLabel) recLabel.className = 'hr-event' + (hashRibbons.recovering ? ' active-recovering' : '');
+    if (recoveredLabel) recoveredLabel.className = 'hr-event' + (hashRibbons.justRecovered ? ' active-recovered' : '');
+    if (buyLabel) buyLabel.className = 'hr-event' + (hashRibbons.justRecovered ? ' active-buy' : '');
+  }
 
   // Signal breakdown
   const bd = $('signalBreakdown'); bd.innerHTML = '';
@@ -865,9 +1020,10 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
+      fetchHashRate3M(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -877,6 +1033,7 @@ async function refreshDashboard() {
     const hashNum = hashText.status === 'fulfilled' ? parseInt(hashText.value || '0', 10) : 0;
     const mempoolCount = mempoolRes.status === 'fulfilled' && mempoolRes.value.count != null ? mempoolRes.value.count : null;
     const chainStats = chainRes.status === 'fulfilled' ? chainRes.value : null;
+    const hr3mData = hr3mRes.status === 'fulfilled' ? hr3mRes.value : [];
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -898,6 +1055,7 @@ async function refreshDashboard() {
     const divergence = calcDivergence(prices);
     const nupl = calcNUPL(prices);
     const mvrv = calcMVRVZScore(prices);
+    const hashRibbons = calcHashRibbons(hr3mData);
 
     let patterns = [], ohlcData = null, srLevels = [];
     try {
@@ -911,7 +1069,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, hashRibbons };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
@@ -922,6 +1080,7 @@ async function refreshDashboard() {
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
       nupl, mvrv, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
+      hashRibbons,
     });
 
     renderPatterns(patterns);

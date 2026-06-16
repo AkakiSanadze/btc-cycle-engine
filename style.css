@@ -909,6 +909,105 @@ body {
 .halving-card.zone-dca { border: 1px solid rgba(255,215,0,0.3); }
 .halving-card.zone-early { border: 1px solid rgba(247,147,26,0.3); }
 
+/* ===== HASH RIBBONS ===== */
+.hashribbons-section {
+  background: linear-gradient(135deg, #111827, #1a1f2e);
+  border: 1px solid #1f2937;
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.hashribbons-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hashribbons-card {
+  background: #0a0e17;
+  border-radius: 8px;
+  padding: 12px;
+  text-align: center;
+}
+
+.hashribbons-label {
+  font-size: 10px;
+  color: #555;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  margin-bottom: 4px;
+}
+
+.hashribbons-value { font-size: 16px; font-weight: 700; color: #e0e0e0; }
+
+.hr-status-icon {
+  font-size: 28px;
+  margin-bottom: 4px;
+}
+
+.hr-status-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #e0e0e0;
+}
+
+.hashribbons-timeline {
+  position: relative;
+  height: 24px;
+  background: #0d1117;
+  border-radius: 6px;
+  border: 1px solid #1f2937;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.hrt-fill-capitulation {
+  position: absolute;
+  top: 2px;
+  height: 20px;
+  border-radius: 4px;
+  background: rgba(255,68,68,0.25);
+  transition: all 0.5s;
+  z-index: 1;
+}
+
+.hrt-marker {
+  position: absolute;
+  top: 1px;
+  width: 3px;
+  height: 22px;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 0 6px rgba(255,255,255,0.5);
+  transition: left 0.5s;
+  z-index: 2;
+}
+
+.hashribbons-history {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.hr-event {
+  font-size: 9px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: #1a1f2e;
+  color: #555;
+  font-weight: 600;
+  text-transform: uppercase;
+  transition: all 0.3s;
+}
+
+.hr-event.active-capitulation { background: #3a1a1a; color: #ff6666; }
+.hr-event.active-recovering { background: #1a3a1a; color: #66ff66; }
+.hr-event.active-recovered { background: #1a3a00; color: #00ff00; }
+.hr-event.active-buy { background: #1a2a3a; color: #66aaff; }
+
 /* ===== SIGNAL DETAIL ===== */
 .signal-detail-section {
   background: linear-gradient(135deg, #111827, #1a1f2e);
