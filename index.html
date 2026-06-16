@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BTC Signal Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-viewport">
+    <header class="slim-header">
+      <div class="logo">
+        <span class="btc-icon">₿</span>
+        <div>
+          <h1>BTC Signal</h1>
+          <span class="subtitle">Multi-Indicator Engine</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span class="last-updated" id="lastUpdated">—</span>
+        <button id="refreshBtn" class="btn" title="Refresh data">
+          <span class="refresh-icon">⟳</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="main-panel">
+      <div class="metrics-column">
+        <div class="metric-card" id="priceCard">
+          <div class="metric-left">
+            <div class="metric-label">Price (BTC/USD)</div>
+            <div class="metric-change" id="priceChange">—</div>
+          </div>
+          <div class="metric-right">
+            <div class="metric-value" id="priceValue">—</div>
+          </div>
+        </div>
+
+        <div class="metric-card" id="signalCard">
+          <div class="metric-left">
+            <div class="metric-label">Composite Signal</div>
+            <div class="metric-strength" id="signalStrength">—</div>
+          </div>
+          <div class="metric-right">
+            <div class="metric-signal" id="signalValue">WAITING</div>
+          </div>
+        </div>
+
+        <div class="metric-card" id="fngCard">
+          <div class="metric-left">
+            <div class="metric-label">Fear & Greed</div>
+            <div class="metric-sub" id="fngTrend" style="font-size:10px"></div>
+          </div>
+          <div class="metric-right">
+            <div class="metric-value" id="fngValue" style="font-size:18px">—</div>
+            <div class="metric-sub" id="fngLabel">—</div>
+          </div>
+          <div class="metric-bar-wrapper">
+            <div class="indicator-bar"><div class="indicator-fill" id="fngFill" style="width:0%"></div></div>
+          </div>
+        </div>
+
+        <div class="metric-card" id="hashCard">
+          <div class="metric-left">
+            <div class="metric-label">Hash Rate</div>
+          </div>
+          <div class="metric-right">
+            <div class="metric-value" id="hashValue" style="font-size:18px">—</div>
+            <div class="metric-sub" id="hashSub">—</div>
+          </div>
+        </div>
+
+        <div class="metric-card" id="mempoolCard">
+          <div class="metric-left">
+            <div class="metric-label">Mempool</div>
+          </div>
+          <div class="metric-right">
+            <div class="metric-value" id="mempoolValue" style="font-size:18px">—</div>
+            <div class="metric-sub" id="mempoolSub">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-column">
+        <div class="tv-header">
+          <div class="section-header" style="margin-bottom:0">
+            <h2>BTC/USD · BINANCE</h2>
+            <div class="tv-controls">
+              <div class="timeframe-selector" id="timeframeSelector"></div>
+              <button id="fullscreenBtn" class="btn btn-sm" title="Full screen">⛶</button>
+            </div>
+          </div>
+        </div>
+        <div class="tv-section" id="tvSection">
+          <div id="tv-chart"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrollable-content">
+    <div class="pi-cycle-section">
+      <div class="section-header">
+        <h2>Pi Cycle Top / Bottom</h2>
+        <span class="chart-note">111 SMA vs 350 SMA × 2</span>
+      </div>
+      <div class="pi-grid">
+        <div class="pi-metric">
+          <div class="metric-label">111/350×2 Ratio</div>
+          <div class="metric-value" id="piCycleRatio" style="font-size:18px">—</div>
+        </div>
+        <div class="pi-metric">
+          <div class="metric-label">Distance from Top Signal</div>
+          <div class="metric-value" id="piCycleDist" style="font-size:18px">—</div>
+        </div>
+        <div class="pi-metric" style="grid-column:span 2">
+          <div class="metric-label">Pi Cycle Signal</div>
+          <div class="indicator-status" id="piCycleSignal" style="font-size:18px;font-weight:700">—</div>
+          <div class="indicator-bar" style="margin-top:8px"><div class="indicator-fill" id="piCycleFill" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="custom-indicators">
+      <div class="section-header">
+        <h2>6 Custom Indicators</h2>
+      </div>
+      <div class="indicators-grid">
+        <div class="indicator-card">
+          <div class="indicator-header">① Adaptive EFV</div>
+          <div class="indicator-value" id="efvValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="efvFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="efvStatus">—</div>
+        </div>
+        <div class="indicator-card">
+          <div class="indicator-header">② Harmonic</div>
+          <div class="indicator-value" id="harmonicValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="harmonicFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="harmonicStatus">—</div>
+        </div>
+        <div class="indicator-card">
+          <div class="indicator-header">③ Boiling Point</div>
+          <div class="indicator-value" id="boilingValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="boilingFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="boilingStatus">—</div>
+        </div>
+        <div class="indicator-card">
+          <div class="indicator-header">④ Confluence</div>
+          <div class="indicator-value" id="confluenceValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="confluenceFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="confluenceStatus">—</div>
+        </div>
+        <div class="indicator-card">
+          <div class="indicator-header">⑤ Market Momentum</div>
+          <div class="indicator-value" id="momentumValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="momentumFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="momentumStatus">—</div>
+        </div>
+        <div class="indicator-card">
+          <div class="indicator-header">⑥ UV-OV</div>
+          <div class="indicator-value" id="uvovValue">—</div>
+          <div class="indicator-bar"><div class="indicator-fill" id="uvovFill" style="width:0%"></div></div>
+          <div class="indicator-status" id="uvovStatus">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="divergence-section">
+      <div class="section-header">
+        <h2>⚡ RSI Divergence</h2>
+        <span class="chart-note">Hidden bull/bear divergences</span>
+      </div>
+      <div class="divergence-box">
+        <span class="indicator-status" id="divergenceSignal" style="font-size:18px;font-weight:700">—</span>
+      </div>
+    </div>
+
+    <div class="onchain-section">
+      <div class="section-header">
+        <h2>🔗 On-Chain &amp; Market Metrics</h2>
+        <span class="chart-note">Real-time network &amp; cycle indicators</span>
+      </div>
+      <div class="onchain-grid">
+        <div class="onchain-card" id="feesCard">
+          <div class="onchain-label">24h Transaction Fees</div>
+          <div class="onchain-value" id="feesValue">—</div>
+          <div class="onchain-sub" id="feesSub">—</div>
+        </div>
+        <div class="onchain-card" id="dominanceCard">
+          <div class="onchain-label">BTC Dominance</div>
+          <div class="onchain-value" id="dominanceValue">—</div>
+          <div class="onchain-sub" id="dominanceSub">—</div>
+        </div>
+        <div class="onchain-card" id="nuplCard">
+          <div class="onchain-label">NUPL <span class="onchain-proxy">(proxy)</span></div>
+          <div class="onchain-value" id="nuplValue">—</div>
+          <div class="onchain-sub" id="nuplSub">—</div>
+          <div class="onchain-bar"><div class="onchain-fill" id="nuplFill"></div></div>
+        </div>
+        <div class="onchain-card" id="mvrvCard">
+          <div class="onchain-label">MVRV Z-Score <span class="onchain-proxy">(proxy)</span></div>
+          <div class="onchain-value" id="mvrvValue">—</div>
+          <div class="onchain-sub" id="mvrvSub">—</div>
+          <div class="onchain-bar"><div class="onchain-fill" id="mvrvFill"></div></div>
+        </div>
+        <div class="onchain-card" id="etfCard">
+          <div class="onchain-label">US Spot ETF Net Flow <span class="onchain-proxy">(24h)</span></div>
+          <div class="onchain-value" id="etfValue">N/A</div>
+          <div class="onchain-sub"><a href="https://sosovalue.com/assets/etf/us-btc-spot-etf" target="_blank" rel="noopener" class="onchain-link">View live → SoSoValue</a></div>
+        </div>
+        <div class="onchain-card" id="volumeCard">
+          <div class="onchain-label">24h Trade Volume</div>
+          <div class="onchain-value" id="volumeValue">—</div>
+          <div class="onchain-sub" id="volumeSub">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mtf-section">
+      <div class="section-header">
+        <h2>🌐 Multi-Timeframe Consensus</h2>
+        <span class="mtf-overall" id="mtfOverall">—</span>
+      </div>
+      <div class="mtf-grid" id="mtfGrid">
+        <div class="mtf-card" data-tf="7">
+          <div class="mtf-label">7 Days</div>
+          <div class="mtf-bars"><div class="mtf-bull" id="mtf-bull-7"></div><div class="mtf-bear" id="mtf-bear-7"></div></div>
+          <div class="mtf-counts"><span class="bull-count" id="mtf-bullc-7">0</span><span class="bear-count" id="mtf-bearc-7">0</span></div>
+          <div class="mtf-score neutral" id="mtf-score-7">—</div>
+        </div>
+        <div class="mtf-card" data-tf="30">
+          <div class="mtf-label">30 Days</div>
+          <div class="mtf-bars"><div class="mtf-bull" id="mtf-bull-30"></div><div class="mtf-bear" id="mtf-bear-30"></div></div>
+          <div class="mtf-counts"><span class="bull-count" id="mtf-bullc-30">0</span><span class="bear-count" id="mtf-bearc-30">0</span></div>
+          <div class="mtf-score neutral" id="mtf-score-30">—</div>
+        </div>
+        <div class="mtf-card" data-tf="90">
+          <div class="mtf-label">90 Days</div>
+          <div class="mtf-bars"><div class="mtf-bull" id="mtf-bull-90"></div><div class="mtf-bear" id="mtf-bear-90"></div></div>
+          <div class="mtf-counts"><span class="bull-count" id="mtf-bullc-90">0</span><span class="bear-count" id="mtf-bearc-90">0</span></div>
+          <div class="mtf-score neutral" id="mtf-score-90">—</div>
+        </div>
+        <div class="mtf-card" data-tf="365">
+          <div class="mtf-label">1 Year</div>
+          <div class="mtf-bars"><div class="mtf-bull" id="mtf-bull-365"></div><div class="mtf-bear" id="mtf-bear-365"></div></div>
+          <div class="mtf-counts"><span class="bull-count" id="mtf-bullc-365">0</span><span class="bear-count" id="mtf-bearc-365">0</span></div>
+          <div class="mtf-score neutral" id="mtf-score-365">—</div>
+        </div>
+      </div>
+      <div class="mtf-consensus-track"><div class="mtf-consensus-fill" id="mtfConsensusFill" style="width:50%"></div></div>
+      <div class="mtf-consensus-labels"><span style="color:#ff4444">SELL</span><span style="color:#ffa500">HOLD</span><span style="color:#00ff88">BUY</span></div>
+    </div>
+
+    <div class="patternmap-section">
+      <div class="section-header">
+        <h2>🗺️ Pattern Map</h2>
+        <span class="chart-note">Click a pattern below to highlight it on this map</span>
+      </div>
+      <div class="patternmap-wrap">
+        <canvas id="patternCanvas" width="1200" height="240"></canvas>
+        <div class="patternmap-legend" id="patternmapLegend"></div>
+      </div>
+    </div>
+
+    <div class="patterns-section">
+      <div class="section-header">
+        <h2>📊 Chart Pattern Analysis</h2>
+        <span class="pattern-count-badge" id="patternCount">0</span>
+      </div>
+      <div class="pattern-controls">
+        <div class="pattern-filters">
+          <button class="pf-btn active" data-filter="all">All</button>
+          <button class="pf-btn" data-filter="bullish">🟢 Bullish</button>
+          <button class="pf-btn" data-filter="bearish">🔴 Bearish</button>
+          <button class="pf-btn" data-filter="neutral">⚪ Neutral</button>
+        </div>
+        <div class="pattern-sort">
+          <label>Sort by:</label>
+          <select id="patternSort">
+            <option value="confidence">Confidence</option>
+            <option value="name">Name</option>
+            <option value="direction">Direction</option>
+          </select>
+        </div>
+        <div class="pattern-min-conf">
+          <label>Min conf:</label>
+          <input type="range" id="patternMinConf" min="0" max="100" value="0">
+          <span id="patternMinConfVal">0</span>%
+        </div>
+      </div>
+      <div class="patterns-grid" id="patternsGrid">
+        <div class="pattern-empty">No patterns detected — click refresh</div>
+      </div>
+    </div>
+
+    <div class="sr-section">
+      <div class="section-header">
+        <h2>🎯 Support &amp; Resistance Levels</h2>
+        <span class="chart-note">Auto-detected from price action</span>
+      </div>
+      <div class="sr-grid" id="srGrid">
+        <div class="sr-empty">No levels detected yet</div>
+      </div>
+    </div>
+
+    <div class="pattern-stats-section">
+      <div class="section-header">
+        <h2>📈 Pattern Performance</h2>
+        <span class="chart-note">Historical accuracy by pattern type</span>
+      </div>
+      <div class="stats-grid" id="statsGrid">
+        <div class="stats-empty">Track record will appear after first refresh</div>
+      </div>
+    </div>
+
+    <div class="alerts-section">
+      <div class="section-header">
+        <h2>🔔 Smart Alerts</h2>
+        <button class="btn btn-sm" id="addAlertBtn">+ New Alert</button>
+      </div>
+      <div class="alerts-list" id="alertsList">
+        <div class="alerts-empty">No alerts configured. Create one to get browser notifications when conditions are met.</div>
+      </div>
+    </div>
+
+    <div class="correlation-section">
+      <div class="section-header">
+        <h2>🔗 Indicator Agreement</h2>
+        <span class="chart-note">How often each indicator agrees with the composite signal</span>
+      </div>
+      <div class="corr-grid" id="corrGrid"></div>
+    </div>
+
+    <div class="halving-section">
+      <div class="section-header">
+        <h2>Halving Cycle</h2>
+      </div>
+      <div class="halving-grid">
+        <div class="halving-card">
+          <div class="halving-label">Current Phase</div>
+          <div class="halving-phase" id="halvingPhase">—</div>
+        </div>
+        <div class="halving-card">
+          <div class="halving-label">Days Since Last</div>
+          <div class="halving-value" id="halvingDays">—</div>
+        </div>
+        <div class="halving-card">
+          <div class="halving-label">Next Halving</div>
+          <div class="halving-value" id="nextHalving">—</div>
+        </div>
+        <div class="halving-card">
+          <div class="halving-label">Cycle Progress</div>
+          <div class="halving-phase" id="cyclePhase">—</div>
+        </div>
+      </div>
+      <div class="halving-timeline" id="halvingTimeline"></div>
+    </div>
+
+    <div class="signal-detail-section">
+      <div class="section-header">
+        <h2>Weighted Signal Breakdown</h2>
+        <button class="btn btn-sm" id="resetWeightsBtn">Reset Weights</button>
+      </div>
+      <div class="score-bar">
+        <div class="score-label">Signal Strength</div>
+        <div class="score-track">
+          <div class="score-fill" id="scoreFill" style="width:0%"></div>
+        </div>
+        <div class="score-labels">
+          <span style="color:#ff4444">SELL</span>
+          <span style="color:#ffa500">HOLD</span>
+          <span style="color:#00ff88">BUY</span>
+        </div>
+      </div>
+      <div class="weights-panel" id="weightsPanel"></div>
+      <div class="signal-breakdown" id="signalBreakdown"></div>
+    </div>
+
+    <div class="history-section">
+      <div class="section-header">
+        <h2>Signal History</h2>
+        <button class="btn btn-sm" id="clearHistoryBtn">Clear</button>
+      </div>
+      <div class="history-table-wrapper">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Price</th>
+              <th>EFV</th>
+              <th>Harm</th>
+              <th>Boil</th>
+              <th>Conf</th>
+              <th>Mom</th>
+              <th>UV</th>
+              <th>F&G</th>
+              <th>Signal</th>
+              <th>Conf%</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr>
+              <td colspan="11" class="empty-state">No signals yet — click refresh</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="alert-modal" id="alertModal" style="display:none">
+    <div class="alert-modal-content">
+      <div class="alert-modal-header">
+        <h3>Create Alert</h3>
+        <button class="alert-modal-close" id="alertModalClose">×</button>
+      </div>
+      <div class="alert-form">
+        <label>Alert name<input type="text" id="alertName" placeholder="e.g. Bull Flag breakout" /></label>
+        <label>Pattern type
+          <select id="alertPattern">
+            <option value="any">Any pattern</option>
+            <option value="Double Top">Double Top</option>
+            <option value="Double Bottom">Double Bottom</option>
+            <option value="Head & Shoulders">Head &amp; Shoulders</option>
+            <option value="Inverse H&S">Inverse H&amp;S</option>
+            <option value="Asc Triangle">Ascending Triangle</option>
+            <option value="Desc Triangle">Descending Triangle</option>
+            <option value="Sym Triangle">Symmetrical Triangle</option>
+            <option value="Bull Flag">Bull Flag</option>
+            <option value="Bear Flag">Bear Flag</option>
+            <option value="Bull Pennant">Bull Pennant</option>
+            <option value="Bear Pennant">Bear Pennant</option>
+            <option value="Cup & Handle">Cup &amp; Handle</option>
+            <option value="Resistance Breakout">Resistance Breakout</option>
+            <option value="Support Breakdown">Support Breakdown</option>
+            <option value="Hammer">Hammer</option>
+            <option value="Shooting Star">Shooting Star</option>
+            <option value="Morning Star">Morning Star</option>
+            <option value="Evening Star">Evening Star</option>
+            <option value="Bullish Engulfing">Bullish Engulfing</option>
+            <option value="Bearish Engulfing">Bearish Engulfing</option>
+          </select>
+        </label>
+        <label>Direction
+          <select id="alertDirection">
+            <option value="any">Any direction</option>
+            <option value="bullish">🟢 Bullish only</option>
+            <option value="bearish">🔴 Bearish only</option>
+          </select>
+        </label>
+        <label>Minimum confidence <span id="alertConfVal">60</span>%
+          <input type="range" id="alertConf" min="0" max="100" value="60" />
+        </label>
+        <label>Timeframe
+          <select id="alertTimeframe">
+            <option value="any">Any timeframe</option>
+            <option value="7">7 Days</option>
+            <option value="30">30 Days</option>
+            <option value="90">90 Days</option>
+            <option value="365">1 Year</option>
+          </select>
+        </label>
+        <div class="alert-form-actions">
+          <button class="btn" id="alertSaveBtn">Save Alert</button>
+          <button class="btn btn-sm" id="alertCancelBtn">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="https://s3.tradingview.com/tv.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
