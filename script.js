@@ -7,7 +7,7 @@ const API = {
   HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
   USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
   FOREX: 'https://open.er-api.com/v6/latest/USD',
-  FRED: (series) => `https://api.stlouisfed.org/fred/series/observations?series_id=${series}&api_key=REDACTED_FRED_API_KEY&file_type=json&sort_order=desc`,
+  FRED: (series) => `/api/fred?series=${series}`,
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
