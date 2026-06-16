@@ -243,10 +243,10 @@ function calcFearGreed(fngData) {
 
 // ===== 8. PI CYCLE TOP/BOTTOM =====
 function calcPiCycle(prices) {
-  if (prices.length < 350) return { value: 50, signal: 'neutral', ratio: 0, above: false, below: false };
+  if (prices.length < 350) return { value: 50, signal: 'neutral', ratio: 0, above: false, below: false, distFromMultiplier: 0 };
   const sma111 = calcSMA(prices, 111);
   const sma350 = calcSMA(prices, 350);
-  if (!sma111 || !sma350) return { value: 50, signal: 'neutral', ratio: 0, above: false, below: false };
+  if (!sma111 || !sma350) return { value: 50, signal: 'neutral', ratio: 0, above: false, below: false, distFromMultiplier: 0 };
   const multiplierLine = sma350 * 2;
   const ratio = sma111 / multiplierLine;
   let signal = 'neutral';
