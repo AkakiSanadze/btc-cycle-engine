@@ -5,6 +5,7 @@ const API = {
   BINANCE_KLINES: 'https://api.binance.com/api/v3/klines',
   HASH_RATE: 'https://mempool.space/api/v1/mining/hashrate/3d',
   HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
+  USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
@@ -637,6 +638,28 @@ async function fetchChainStats() {
   } catch { return null; }
 }
 
+// ===== USDT DOMINANCE =====
+async function fetchUSDTData() {
+  try {
+    const r = await fetch(API.USDT);
+    if (!r.ok) return null;
+    const d = await r.json();
+    return { marketCap: d.quotes?.USD?.market_cap || 0, price: d.quotes?.USD?.price || 0 };
+  } catch { return null; }
+}
+
+function calcUSDTDominance(usdtData, globalData) {
+  if (!usdtData || !globalData || !globalData.data?.total_market_cap?.usd) return null;
+  const totalMC = globalData.data.total_market_cap.usd;
+  const usdtMC = usdtData.marketCap;
+  const dominance = (usdtMC / totalMC) * 100;
+  // USDT.D > 8% = historically extreme fear / potential bottom zone
+  let signal = 'neutral';
+  if (dominance > 8) signal = 'bullish'; // high USDT.D = dry powder = potential bottom
+  else if (dominance < 4) signal = 'bearish'; // low USDT.D = fully deployed = potential top
+  return { dominance, usdtMC, totalMC, signal };
+}
+
 // ===== HISTORY =====
 function saveHistory(entry) {
   let h = JSON.parse(localStorage.getItem('btc_signal_history') || '[]');
@@ -685,7 +708,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -877,6 +900,17 @@ function renderUI(data) {
     if (domSub) domSub.textContent = 'Market cap: $' + (globalData.data.total_market_cap.usd / 1e12).toFixed(2) + 'T';
   }
 
+  // USDT Dominance
+  if (usdtDominance) {
+    const usdtDomEl = $('usdtDomValue');
+    if (usdtDomEl) {
+      usdtDomEl.textContent = usdtDominance.dominance.toFixed(2) + '%';
+      usdtDomEl.className = 'onchain-value ' + (usdtDominance.dominance > 8 ? 'bullish' : usdtDominance.dominance < 4 ? 'bearish' : 'neutral');
+    }
+    const usdtDomSub = $('usdtDomSub');
+    if (usdtDomSub) usdtDomSub.textContent = '$' + (usdtDominance.usdtMC / 1e9).toFixed(1) + 'B market cap';
+  }
+
   if (nupl) {
     const nuplEl = $('nuplValue');
     const nuplFill = $('nuplFill');
@@ -1020,10 +1054,10 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
-      fetchHashRate3M(),
+      fetchHashRate3M(), fetchUSDTData(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1034,6 +1068,7 @@ async function refreshDashboard() {
     const mempoolCount = mempoolRes.status === 'fulfilled' && mempoolRes.value.count != null ? mempoolRes.value.count : null;
     const chainStats = chainRes.status === 'fulfilled' ? chainRes.value : null;
     const hr3mData = hr3mRes.status === 'fulfilled' ? hr3mRes.value : [];
+    const usdtData = usdtRes.status === 'fulfilled' ? usdtRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1056,6 +1091,7 @@ async function refreshDashboard() {
     const nupl = calcNUPL(prices);
     const mvrv = calcMVRVZScore(prices);
     const hashRibbons = calcHashRibbons(hr3mData);
+    const usdtDominance = calcUSDTDominance(usdtData, globalData);
 
     let patterns = [], ohlcData = null, srLevels = [];
     try {
@@ -1080,7 +1116,7 @@ async function refreshDashboard() {
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
       nupl, mvrv, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
-      hashRibbons,
+      hashRibbons, usdtDominance,
     });
 
     renderPatterns(patterns);
