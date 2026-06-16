@@ -7,6 +7,7 @@ const API = {
   HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
   USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
   FOREX: 'https://open.er-api.com/v6/latest/USD',
+  FRED: (series) => `https://api.stlouisfed.org/fred/series/observations?series_id=${series}&api_key=REDACTED_FRED_API_KEY&file_type=json&sort_order=desc`,
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
@@ -469,6 +470,14 @@ function calcRecommendation(indicators, weights) {
       factors.push(add('⛏ Hash Ribbons', indicators.hashRibbons.signal, hrWeight));
     }
   }
+  // M2 Money Supply (macro liquidity)
+  if (indicators.m2Signal) {
+    factors.push(add('📊 M2 Money Supply', indicators.m2Signal.signal, 10));
+  }
+  // Fed Balance Sheet (QE/QT)
+  if (indicators.fedSignal) {
+    factors.push(add('🏦 Fed Balance', indicators.fedSignal.signal, 10));
+  }
 
   const norm = ((totalScore + maxPossible) / (maxPossible * 2)) * 100;
   let action;
@@ -682,11 +691,52 @@ async function fetchDXY() {
 
 function calcDXYSignal(dxy) {
   if (!dxy) return null;
-  // DXY > 105 = strong USD = bearish BTC; DXY < 95 = weak USD = bullish BTC
   let signal = 'neutral';
   if (dxy > 105) signal = 'bearish';
   else if (dxy < 98) signal = 'bullish';
   return { value: dxy, signal };
+}
+
+// ===== M2 MONEY SUPPLY (FRED) =====
+async function fetchM2() {
+  try {
+    const r = await fetch(API.FRED('M2SL'));
+    if (!r.ok) return null;
+    const d = await r.json();
+    return (d.observations || []).map(o => ({ date: o.date, value: parseFloat(o.value) }));
+  } catch { return null; }
+}
+
+function calcM2Signal(m2Data) {
+  if (!m2Data || m2Data.length < 13) return null;
+  const latest = m2Data[0].value;
+  const oneYearAgo = m2Data[12]?.value || m2Data[m2Data.length - 1].value;
+  const yoyChange = ((latest - oneYearAgo) / oneYearAgo) * 100;
+  let signal = 'neutral';
+  if (yoyChange > 5) signal = 'bullish';
+  else if (yoyChange < 0) signal = 'bearish';
+  return { value: latest, yoyChange, signal };
+}
+
+// ===== FED BALANCE SHEET (FRED WALCL) =====
+async function fetchFedBalance() {
+  try {
+    const r = await fetch(API.FRED('WALCL'));
+    if (!r.ok) return null;
+    const d = await r.json();
+    return (d.observations || []).map(o => ({ date: o.date, value: parseFloat(o.value) }));
+  } catch { return null; }
+}
+
+function calcFedBalanceSignal(fedData) {
+  if (!fedData || fedData.length < 5) return null;
+  const latest = fedData[0].value;
+  const fourWeeksAgo = fedData[4]?.value || fedData[fedData.length - 1].value;
+  const monthlyChange = ((latest - fourWeeksAgo) / fourWeeksAgo) * 100;
+  let signal = 'neutral';
+  if (monthlyChange > 0.5) signal = 'bullish';
+  else if (monthlyChange < -0.3) signal = 'bearish';
+  return { value: latest, monthlyChange, signal };
 }
 
 
@@ -738,7 +788,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance, dxySignal } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -923,6 +973,28 @@ function renderUI(data) {
       const dxySub = $('dxySub');
       if (dxySub) dxySub.textContent = dxySignal.value > 105 ? 'Strong USD — risk off' : dxySignal.value < 98 ? 'Weak USD — risk on' : 'Neutral';
     }
+
+    // M2
+    if (m2Signal) {
+      const m2El = $('m2Value');
+      if (m2El) {
+        m2El.textContent = '$' + (m2Signal.value / 1000).toFixed(1) + 'T';
+        m2El.className = 'onchain-value ' + m2Signal.signal;
+      }
+      const m2Sub = $('m2Sub');
+      if (m2Sub) m2Sub.textContent = 'YoY: ' + (m2Signal.yoyChange >= 0 ? '+' : '') + m2Signal.yoyChange.toFixed(1) + '%';
+    }
+
+    // Fed Balance Sheet
+    if (fedSignal) {
+      const fedEl = $('fedValue');
+      if (fedEl) {
+        fedEl.textContent = '$' + (fedSignal.value / 1e6).toFixed(2) + 'T';
+        fedEl.className = 'onchain-value ' + fedSignal.signal;
+      }
+      const fedSub = $('fedSub');
+      if (fedSub) fedSub.textContent = '4wk Δ: ' + (fedSignal.monthlyChange >= 0 ? '+' : '') + fedSignal.monthlyChange.toFixed(2) + '%';
+    }
   } else {
     const feesEl = $('feesValue');
     if (feesEl) feesEl.textContent = '—';
@@ -1095,10 +1167,11 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
+      fetchM2(), fetchFedBalance(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1111,6 +1184,8 @@ async function refreshDashboard() {
     const hr3mData = hr3mRes.status === 'fulfilled' ? hr3mRes.value : [];
     const usdtData = usdtRes.status === 'fulfilled' ? usdtRes.value : null;
     const dxyValue = dxyRes.status === 'fulfilled' ? dxyRes.value : null;
+    const m2Data = m2Res.status === 'fulfilled' ? m2Res.value : null;
+    const fedData = fedRes.status === 'fulfilled' ? fedRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1135,6 +1210,8 @@ async function refreshDashboard() {
     const hashRibbons = calcHashRibbons(hr3mData);
     const usdtDominance = calcUSDTDominance(usdtData, globalData);
     const dxySignal = calcDXYSignal(dxyValue);
+    const m2Signal = calcM2Signal(m2Data);
+    const fedSignal = calcFedBalanceSignal(fedData);
 
     let patterns = [], ohlcData = null, srLevels = [];
     try {
@@ -1148,7 +1225,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, hashRibbons };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, hashRibbons, m2Signal, fedSignal };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
@@ -1159,7 +1236,7 @@ async function refreshDashboard() {
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
       nupl, mvrv, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
-      hashRibbons, usdtDominance, dxySignal,
+      hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal,
     });
 
     renderPatterns(patterns);
