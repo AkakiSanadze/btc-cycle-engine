@@ -33,7 +33,7 @@ const HALVING_INTERVAL_DAYS = 1461;
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
 let priceChart = null, autoRefreshTimer = null;
 let lastSignalAction = null;
-let currentTimeframe = '365';
+let currentTimeframe = '30';
 
 function $(id) { return document.getElementById(id); }
 function qs(s) { return document.querySelector(s); }
@@ -1001,7 +1001,7 @@ function initTradingView() {
   new TradingView.widget({
     container_id: 'tv-chart',
     symbol: 'BINANCE:BTCUSDT',
-    interval: 'D',
+    interval: '1M',
     timezone: 'Etc/UTC',
     theme: 'dark',
     style: '1',
@@ -1011,7 +1011,7 @@ function initTradingView() {
     enable_publishing: false,
     hide_side_toolbar: false,
     allow_symbol_change: false,
-    studies: ['RSI@tv-basicstudies', 'MACD@tv-basicstudies', 'StochasticRSI@tv-basicstudies', 'CCI@tv-basicstudies'],
+    studies: ['RSI@tv-basicstudies', 'MACD@tv-basicstudies', 'StochasticRSI@tv-basicstudies', 'CCI@tv-basicstudies', 'BB@tv-basicstudies'],
     overrides: {
       'paneProperties.background': '#0a0e17',
       'paneProperties.vertGridProperties.color': '#1a1f2e',
