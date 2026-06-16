@@ -6,6 +6,7 @@ const API = {
   HASH_RATE: 'https://mempool.space/api/v1/mining/hashrate/3d',
   HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
   USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
+  FOREX: 'https://open.er-api.com/v6/latest/USD',
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
@@ -653,12 +654,41 @@ function calcUSDTDominance(usdtData, globalData) {
   const totalMC = globalData.data.total_market_cap.usd;
   const usdtMC = usdtData.marketCap;
   const dominance = (usdtMC / totalMC) * 100;
-  // USDT.D > 8% = historically extreme fear / potential bottom zone
   let signal = 'neutral';
-  if (dominance > 8) signal = 'bullish'; // high USDT.D = dry powder = potential bottom
-  else if (dominance < 4) signal = 'bearish'; // low USDT.D = fully deployed = potential top
+  if (dominance > 8) signal = 'bullish';
+  else if (dominance < 4) signal = 'bearish';
   return { dominance, usdtMC, totalMC, signal };
 }
+
+// ===== DXY (Dollar Index) =====
+async function fetchDXY() {
+  try {
+    const r = await fetch(API.FOREX);
+    if (!r.ok) return null;
+    const d = await r.json();
+    const rates = d.rates || {};
+    // DXY formula: weighted geometric mean of USD vs 6 currencies
+    const w = { EUR: 0.576, JPY: 0.136, GBP: 0.119, CAD: 0.091, SEK: 0.042, CHF: 0.036 };
+    let dxy = 50.14348112;
+    for (const [ccy, weight] of Object.entries(w)) {
+      const rate = rates[ccy];
+      if (!rate) return null;
+      if (ccy === 'JPY') dxy *= Math.pow(rate, weight);
+      else dxy *= Math.pow(1 / rate, weight);
+    }
+    return dxy;
+  } catch { return null; }
+}
+
+function calcDXYSignal(dxy) {
+  if (!dxy) return null;
+  // DXY > 105 = strong USD = bearish BTC; DXY < 95 = weak USD = bullish BTC
+  let signal = 'neutral';
+  if (dxy > 105) signal = 'bearish';
+  else if (dxy < 98) signal = 'bullish';
+  return { value: dxy, signal };
+}
+
 
 // ===== HISTORY =====
 function saveHistory(entry) {
@@ -708,7 +738,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance, dxySignal } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -882,6 +912,17 @@ function renderUI(data) {
     }
     const volSub = $('volumeSub');
     if (volSub) volSub.textContent = 'BTC: ' + chainStats.tradeVolumeBtc.toLocaleString() + ' coins';
+
+    // DXY
+    if (dxySignal) {
+      const dxyEl = $('dxyValue');
+      if (dxyEl) {
+        dxyEl.textContent = dxySignal.value.toFixed(2);
+        dxyEl.className = 'onchain-value ' + (dxySignal.value > 105 ? 'bearish' : dxySignal.value < 98 ? 'bullish' : 'neutral');
+      }
+      const dxySub = $('dxySub');
+      if (dxySub) dxySub.textContent = dxySignal.value > 105 ? 'Strong USD — risk off' : dxySignal.value < 98 ? 'Weak USD — risk on' : 'Neutral';
+    }
   } else {
     const feesEl = $('feesValue');
     if (feesEl) feesEl.textContent = '—';
@@ -1054,10 +1095,10 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
-      fetchHashRate3M(), fetchUSDTData(),
+      fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1069,6 +1110,7 @@ async function refreshDashboard() {
     const chainStats = chainRes.status === 'fulfilled' ? chainRes.value : null;
     const hr3mData = hr3mRes.status === 'fulfilled' ? hr3mRes.value : [];
     const usdtData = usdtRes.status === 'fulfilled' ? usdtRes.value : null;
+    const dxyValue = dxyRes.status === 'fulfilled' ? dxyRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1092,6 +1134,7 @@ async function refreshDashboard() {
     const mvrv = calcMVRVZScore(prices);
     const hashRibbons = calcHashRibbons(hr3mData);
     const usdtDominance = calcUSDTDominance(usdtData, globalData);
+    const dxySignal = calcDXYSignal(dxyValue);
 
     let patterns = [], ohlcData = null, srLevels = [];
     try {
@@ -1116,7 +1159,7 @@ async function refreshDashboard() {
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
       nupl, mvrv, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
-      hashRibbons, usdtDominance,
+      hashRibbons, usdtDominance, dxySignal,
     });
 
     renderPatterns(patterns);
