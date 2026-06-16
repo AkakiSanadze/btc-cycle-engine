@@ -333,27 +333,34 @@
 
     <div class="halving-section">
       <div class="section-header">
-        <h2>Halving Cycle</h2>
+        <h2>⛏ Halving Cycle · 4-Year Rhythm</h2>
+        <span class="chart-note" id="halvingWeekLabel">—</span>
       </div>
       <div class="halving-grid">
         <div class="halving-card">
-          <div class="halving-label">Current Phase</div>
+          <div class="halving-label">Current Zone</div>
           <div class="halving-phase" id="halvingPhase">—</div>
         </div>
         <div class="halving-card">
-          <div class="halving-label">Days Since Last</div>
-          <div class="halving-value" id="halvingDays">—</div>
+          <div class="halving-label">Weeks Since Halving</div>
+          <div class="halving-value" id="halvingWeeks">—</div>
         </div>
         <div class="halving-card">
-          <div class="halving-label">Next Halving</div>
-          <div class="halving-value" id="nextHalving">—</div>
+          <div class="halving-label">Next Zone</div>
+          <div class="halving-value" id="halvingNextZone">—</div>
         </div>
         <div class="halving-card">
-          <div class="halving-label">Cycle Progress</div>
-          <div class="halving-phase" id="cyclePhase">—</div>
+          <div class="halving-label">Last Halving</div>
+          <div class="halving-value" id="halvingLastDate">—</div>
         </div>
       </div>
-      <div class="halving-timeline" id="halvingTimeline"></div>
+      <div class="halving-timeline" id="halvingTimeline">
+        <div class="ht-zone ht-profit-start" style="left:19%"><span>W40 🟢 Profit Start</span></div>
+        <div class="ht-zone ht-profit-end" style="left:38%"><span>W80 🔴 Profit End</span></div>
+        <div class="ht-zone ht-dca-start" style="left:65%"><span>W135 🟡 DCA Start</span></div>
+        <div class="ht-marker" id="htMarker"></div>
+        <div class="ht-fill" id="htFill"></div>
+      </div>
     </div>
 
     <div class="signal-detail-section">

@@ -24,7 +24,7 @@ const HALVINGS = [
 const HALVING_INTERVAL_DAYS = 1461;
  const DEFAULT_WEIGHTS = {
   efv: 14, harmonic: 12, boiling: 16, confluence: 12,
-  momentum: 10, uvov: 12, halving: 10, fearGreed: 8, rsi: 6,
+  momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
   nupl: 10, mvrv: 10,
 };
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
@@ -253,21 +253,70 @@ function calcPiCycle(prices) {
   return { value: clamp(ratio * 50, 0, 100), signal, ratio, above: sma111 >= multiplierLine, distFromMultiplier };
 }
 
-// ===== 9. HALVING CYCLE =====
+// ===== 9. HALVING CYCLE (40/80/135 Week Framework) =====
+const HALVING_ZONES = {
+  PROFIT_START_WEEK: 40,   // 🟢 Profit-taking zone starts — historically near cycle top
+  PROFIT_END_WEEK:   80,   // 🔴 "Last Call" — exit before bear market
+  DCA_START_WEEK:   135,   // 🟡 Optimal DCA / accumulation zone — historically near cycle bottom
+  CYCLE_TOTAL_WEEKS: 208,  // 4 years = ~208 weeks
+};
 function calcHalvingCycle() {
   const now = new Date();
   const last = HALVINGS[HALVINGS.length - 1];
   const daysSince = Math.floor((now - last.date) / (1000 * 60 * 60 * 24));
+  const weeksSince = Math.floor(daysSince / 7);
+  const daysSinceLastHalving = daysSince;
+  const weeksSinceLastHalving = weeksSince;
+
   const next = new Date(last.date.getTime() + HALVING_INTERVAL_DAYS * 24 * 60 * 60 * 1000);
-  const daysTo = Math.floor((next - now) / (1000 * 60 * 60 * 24));
-  const prog = (daysSince / HALVING_INTERVAL_DAYS) * 100;
-  let phase, signal;
-  if (prog < 15) { phase = 'Accumulation'; signal = 'bullish'; }
-  else if (prog < 40) { phase = 'Bull Run'; signal = 'bullish'; }
-  else if (prog < 60) { phase = 'Distribution'; signal = 'bearish'; }
-  else if (prog < 80) { phase = 'Bear Market'; signal = 'bearish'; }
-  else { phase = 'Re-accumulation'; signal = 'bullish'; }
-  return { daysSince, daysToNext: daysTo, cycleProgress: prog, phase, signal, nextHalving: next };
+  const totalWeeks = HALVING_ZONES.CYCLE_TOTAL_WEEKS;
+
+  // Determine zone
+  let zone, zoneClass, signal;
+  const w = weeksSince;
+  if (w < HALVING_ZONES.PROFIT_START_WEEK) {
+    zone = 'Early Cycle'; zoneClass = 'zone-early'; signal = 'bullish';
+  } else if (w < HALVING_ZONES.PROFIT_END_WEEK) {
+    zone = 'Profit Zone'; zoneClass = 'zone-profit'; signal = 'neutral';
+  } else if (w < HALVING_ZONES.DCA_START_WEEK) {
+    zone = 'Distribution'; zoneClass = 'zone-distribution'; signal = 'bearish';
+  } else {
+    zone = 'DCA Accumulation'; zoneClass = 'zone-dca'; signal = 'bullish';
+  }
+
+  // Distance to next zone milestone
+  let distanceLabel = '';
+  if (w < HALVING_ZONES.PROFIT_START_WEEK) {
+    const wks = HALVING_ZONES.PROFIT_START_WEEK - w;
+    distanceLabel = `Profit starts in ${wks}wk`;
+  } else if (w < HALVING_ZONES.PROFIT_END_WEEK) {
+    const wks = HALVING_ZONES.PROFIT_END_WEEK - w;
+    distanceLabel = `Profit ends in ${wks}wk`;
+  } else if (w < HALVING_ZONES.DCA_START_WEEK) {
+    const wks = HALVING_ZONES.DCA_START_WEEK - w;
+    distanceLabel = `DCA in ${wks}wk`;
+  } else {
+    distanceLabel = `DCA zone · wk ${w}`;
+  }
+
+  // Position on timeline (0-100%)
+  const positionPct = Math.min(100, (w / totalWeeks) * 100);
+
+  return {
+    daysSince: daysSinceLastHalving,
+    weeksSince: weeksSinceLastHalving,
+    zone,
+    zoneClass,
+    signal,
+    distanceLabel,
+    positionPct,
+    nextHalving: next,
+    lastHalvingDate: last.date,
+    profitStartWeek: HALVING_ZONES.PROFIT_START_WEEK,
+    profitEndWeek: HALVING_ZONES.PROFIT_END_WEEK,
+    dcaStartWeek: HALVING_ZONES.DCA_START_WEEK,
+    totalWeeks,
+  };
 }
 
 // ===== 10. DIVERGENCE DETECTION =====
@@ -595,20 +644,34 @@ function renderUI(data) {
   // UV-OV raw
   if (uvov.raw != null) { const uv = $('uvovValue'); if (uv) uv.textContent = (uvov.raw >= 0 ? '+' : '') + uvov.raw.toFixed(1); }
 
-  // Halving
-  $('halvingPhase').textContent = halving.phase;
-  $('halvingPhase').style.color = halving.signal === 'bullish' ? '#00ff88' : '#ffa500';
-  $('halvingDays').textContent = halving.daysSince + ' days';
-  $('nextHalving').textContent = halving.nextHalving.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-  $('cyclePhase').textContent = round(halving.cycleProgress) + '%';
-  $('cyclePhase').style.color = halving.signal === 'bullish' ? '#00ff88' : '#ffa500';
+  // Halving (40/80/135 Week Cycle)
+  const phaseEl = $('halvingPhase');
+  if (phaseEl) {
+    phaseEl.textContent = halving.zone;
+    phaseEl.style.color = halving.signal === 'bullish' ? '#00ff88' : halving.signal === 'bearish' ? '#ff4444' : '#ffa500';
+  }
+  const weeksEl = $('halvingWeeks');
+  if (weeksEl) weeksEl.textContent = halving.weeksSince + ' (' + halving.daysSince + 'd)';
+  const nextZoneEl = $('halvingNextZone');
+  if (nextZoneEl) nextZoneEl.textContent = halving.distanceLabel;
+  const lastDateEl = $('halvingLastDate');
+  if (lastDateEl) lastDateEl.textContent = halving.lastHalvingDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const weekLabel = $('halvingWeekLabel');
+  if (weekLabel) weekLabel.textContent = `Week ${halving.weeksSince} of ${halving.totalWeeks} · ${halving.distanceLabel}`;
 
-  // Timeline
-  const tl = $('halvingTimeline'); tl.innerHTML = '';
-  const fill = document.createElement('div');
-  fill.className = 'halving-timeline-fill ' + (halving.signal === 'bullish' ? 'accumulation' : 'bear');
-  fill.style.width = halving.cycleProgress + '%';
-  tl.appendChild(fill);
+  // Highlight current zone card
+  document.querySelectorAll('.halving-card').forEach(c => {
+    c.className = c.className.replace(/zone-\w+/g, '');
+  });
+  const phaseCard = phaseEl ? phaseEl.closest('.halving-card') : null;
+  if (phaseCard) phaseCard.classList.add(halving.zoneClass);
+
+  // Timeline — position the marker and fill using CSS positions
+  const posPct = halving.positionPct;
+  const markerEl = $('htMarker');
+  if (markerEl) markerEl.style.left = posPct + '%';
+  const fillEl = $('htFill');
+  if (fillEl) fillEl.style.width = (posPct - 2) + '%';
 
   // Signal breakdown
   const bd = $('signalBreakdown'); bd.innerHTML = '';

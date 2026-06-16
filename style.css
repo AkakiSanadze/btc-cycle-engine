@@ -808,7 +808,7 @@ body {
   .toast { min-width: 0; max-width: none; }
 }
 
-/* ===== HALVING ===== */
+/* ===== HALVING (Enhanced — 40/80/135 Week Cycle) ===== */
 .halving-section {
   background: linear-gradient(135deg, #111827, #1a1f2e);
   border: 1px solid #1f2937;
@@ -821,7 +821,7 @@ body {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
 .halving-card {
@@ -842,21 +842,72 @@ body {
 .halving-value { font-size: 16px; font-weight: 700; color: #e0e0e0; }
 .halving-phase { font-size: 15px; font-weight: 700; }
 
+/* Timeline with zone markers */
 .halving-timeline {
-  height: 6px;
-  background: #1f2937;
-  border-radius: 3px;
-  overflow: hidden;
+  position: relative;
+  height: 32px;
+  background: #0d1117;
+  border-radius: 6px;
+  border: 1px solid #1f2937;
+  margin-top: 4px;
+  overflow: visible;
 }
 
-.halving-timeline-fill {
-  height: 100%;
-  border-radius: 3px;
+.ht-fill {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  height: 24px;
+  min-width: 8px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f7931a, #ffb347);
   transition: width 0.5s;
+  z-index: 1;
 }
 
-.halving-timeline-fill.accumulation { background: linear-gradient(90deg, #00ff88, #ffa500); }
-.halving-timeline-fill.bear { background: linear-gradient(90deg, #ff4444, #666); }
+.ht-marker {
+  position: absolute;
+  top: 1px;
+  width: 3px;
+  height: 30px;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 0 8px rgba(255,255,255,0.6);
+  transition: left 0.5s;
+  z-index: 3;
+}
+
+.ht-zone {
+  position: absolute;
+  top: 8px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.ht-zone span {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 8px;
+  font-weight: 700;
+  color: #888;
+  text-shadow: 0 0 6px rgba(0,0,0,0.9);
+}
+
+.ht-profit-start { border-left: 2px dashed rgba(0,255,136,0.4); height: 16px; }
+.ht-profit-start span { color: #00ff88; font-size: 8px; }
+.ht-profit-end   { border-left: 2px dashed rgba(255,68,68,0.4); height: 16px; }
+.ht-profit-end span   { color: #ff4444; font-size: 8px; }
+.ht-dca-start    { border-left: 2px dashed rgba(255,215,0,0.5); height: 16px; }
+.ht-dca-start span    { color: #ffd700; font-size: 8px; }
+
+/* Zone card highlights */
+.halving-card.zone-profit { border: 1px solid rgba(0,255,136,0.3); }
+.halving-card.zone-distribution { border: 1px solid rgba(255,68,68,0.3); }
+.halving-card.zone-dca { border: 1px solid rgba(255,215,0,0.3); }
+.halving-card.zone-early { border: 1px solid rgba(247,147,26,0.3); }
 
 /* ===== SIGNAL DETAIL ===== */
 .signal-detail-section {
