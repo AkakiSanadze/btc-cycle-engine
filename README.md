@@ -39,7 +39,10 @@ python3 -m http.server 8080
 Deploys instantly to any static host:
 
 ```bash
-# Vercel
+# Vercel (auto-deploy from GitHub)
+git push origin master
+
+# Or manually
 vercel --prod
 
 # GitHub Pages
