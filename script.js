@@ -309,11 +309,12 @@ function calcPiCycle(prices) {
   return { value: clamp(ratio * 50, 0, 100), signal, ratio, above: sma111 >= multiplierLine, distFromMultiplier };
 }
 
-// ===== 9. HALVING CYCLE (40/80/135 Week Framework) =====
+// ===== 9. HALVING CYCLE (dynamic zone framework) =====
+// Historical cycle peaks: 2012→52w, 2016→74w, 2020→80w (stretching trend)
 const HALVING_ZONES = {
-  PROFIT_START_WEEK: 40,   // 🟢 Profit-taking zone starts — historically near cycle top
-  PROFIT_END_WEEK:   80,   // 🔴 "Last Call" — exit before bear market
-  DCA_START_WEEK:   135,   // 🟡 Optimal DCA / accumulation zone — historically near cycle bottom
+  PROFIT_START_WEEK: 45,   // 🟢 Profit-taking zone starts (post-accumulation rally)
+  PROFIT_END_WEEK:   85,   // 🔴 "Last Call" — exit before bear (historical peaks: 52-80w)
+  DCA_START_WEEK:   140,   // 🟡 Optimal DCA / accumulation zone — historically near cycle bottom
   CYCLE_TOTAL_WEEKS: 208,  // 4 years = ~208 weeks
 };
 function calcHalvingCycle() {
@@ -416,32 +417,90 @@ function calcRSIValue(prices) {
   return calcRSI(prices, 14) || 50;
 }
 
-// ===== NUPL (proxy: (Price - SMA200) / Price, scaled to -100..+100) =====
-function calcNUPL(prices) {
-  if (prices.length < 200) return { value: 0, signal: 'neutral', sma200: 0, hasData: false };
-  const sma200 = calcSMA(prices, 200);
-  if (!sma200) return { value: 0, signal: 'neutral', sma200: 0, hasData: false };
-  const cur = prices[prices.length - 1];
-  const nupl = ((cur - sma200) / cur) * 100;
+// ===== NUPL (4-year MA realized price proxy) =====
+// Real NUPL = (MktCap - RealizedCap) / MktCap ≈ (Price - RealizedPrice) / Price
+// 4-year MA (1460d) is a well-established proxy for realized price (average acquisition cost)
+function calcNUPL(dailyPrices) {
+  const MA_LEN = 1460;
+  if (!dailyPrices || dailyPrices.length < 365) return { value: 0, signal: 'neutral', realizedPrice: 0, hasData: false };
+  const cur = dailyPrices[dailyPrices.length - 1];
+  // Use 4yr MA if available, fallback to 365d
+  const useLen = dailyPrices.length >= MA_LEN ? MA_LEN : 365;
+  const realizedPrice = calcSMA(dailyPrices, useLen);
+  if (!realizedPrice) return { value: 0, signal: 'neutral', realizedPrice: 0, hasData: false };
+  const nupl = (cur - realizedPrice) / cur; // range: ~-0.3 to ~0.75
+  // Historical NUPL zones: <0=capitulation(bottom), 0-0.25=hope, 0.25-0.5=belief, >0.5=euphoria(top)
   let signal = 'neutral';
-  if (nupl > 50) signal = 'bearish';      // cycle top territory
-  else if (nupl < -20) signal = 'bullish'; // deep value
-  return { value: nupl, signal, sma200, hasData: true };
+  if (nupl > 0.45) signal = 'bearish';      // approaching euphoria → top territory
+  else if (nupl < 0) signal = 'bullish';    // capitulation → bottom territory
+  const label = nupl > 0.5 ? 'Euphoria' : nupl > 0.25 ? 'Belief' : nupl > 0 ? 'Hope' : 'Capitulation';
+  return { value: nupl * 100, signal, realizedPrice, hasData: true, maLen: useLen, label };
 }
 
-// ===== MVRV Z-Score (proxy: (Price - SMA200) / StdDev(Price) over 365d) =====
-function calcMVRVZScore(prices) {
-  if (prices.length < 365) return { value: 0, signal: 'neutral', hasData: false };
-  const window = prices.slice(-365);
-  const sma = avg(window);
-  const sd = stdDev(window);
+// ===== MVRV Z-Score (4yr MA realized price proxy) =====
+// Real MVRV = MktCap / RealizedCap ≈ Price / RealizedPrice
+// Real MVRV Z-Score = (MktCap - RealizedCap) / StdDev(MktCap - RealizedCap, 365d)
+function calcMVRVZScore(dailyPrices) {
+  const MA_LEN = 1460;
+  if (!dailyPrices || dailyPrices.length < 365) return { value: 0, signal: 'neutral', hasData: false };
+  const useLen = dailyPrices.length >= MA_LEN ? MA_LEN : 365;
+  // Compute MVRV ratio series for Z-Score
+  const window = Math.min(dailyPrices.length, 365 + useLen);
+  const slice = dailyPrices.slice(-window);
+  const mvrvSeries = [];
+  for (let i = useLen - 1; i < slice.length; i++) {
+    const chunk = slice.slice(0, i + 1);
+    const rp = calcSMA(chunk, useLen);
+    if (rp && rp > 0) {
+      const ratio = slice[i] / rp;
+      const diff = slice[i] - rp;
+      mvrvSeries.push({ ratio, diff });
+    }
+  }
+  if (mvrvSeries.length < 30) {
+    // Fallback: simple ratio
+    const rp = calcSMA(dailyPrices, useLen);
+    if (!rp || rp === 0) return { value: 0, signal: 'neutral', hasData: false };
+    const ratio = dailyPrices[dailyPrices.length - 1] / rp;
+    let signal = 'neutral';
+    if (ratio > 2.5) signal = 'bearish';
+    else if (ratio < 1) signal = 'bullish';
+    return { value: ratio, signal, mvrv: ratio, hasData: true, maLen: useLen };
+  }
+  const diffs = mvrvSeries.map(m => m.diff);
+  const sd = stdDev(diffs);
   if (sd === 0) return { value: 0, signal: 'neutral', hasData: false };
-  const cur = prices[prices.length - 1];
-  const z = (cur - sma) / sd;
+  const curDiff = mvrvSeries[mvrvSeries.length - 1].diff;
+  const z = curDiff / sd;
+  const mvrv = mvrvSeries[mvrvSeries.length - 1].ratio;
+  // Historical: Z > 7 = cycle top, Z < 0 = cycle bottom
   let signal = 'neutral';
-  if (z > 7) signal = 'bearish';          // historical top zone
-  else if (z < 0) signal = 'bullish';     // below mean
-  return { value: z, signal, sma, sd, hasData: true };
+  if (z > 5) signal = 'bearish';
+  else if (z < 0) signal = 'bullish';
+  return { value: z, signal, mvrv, hasData: true, maLen: useLen };
+}
+
+// ===== PUELL MULTIPLE (miner revenue / 365d avg) =====
+// Puell Multiple = daily miner issuance value / 365-day MA of daily miner issuance value
+// Block reward × ~144 blocks/day × price = daily miner revenue (approximation, excludes fees)
+function calcPuellMultiple(dailyCandles) {
+  if (!dailyCandles || dailyCandles.length < 365) return { value: 0, signal: 'neutral', hasData: false };
+  const BLOCKS_PER_DAY = 144;
+  // Compute daily miner revenue for each candle
+  const revenues = dailyCandles.map(c => {
+    const date = new Date(c.t);
+    const reward = getBlockReward(date);
+    return reward * BLOCKS_PER_DAY * c.c; // issuance value in USD
+  });
+  const todayRevenue = revenues[revenues.length - 1];
+  const avgRevenue = avg(revenues.slice(-365));
+  if (avgRevenue === 0) return { value: 0, signal: 'neutral', hasData: false };
+  const puell = todayRevenue / avgRevenue;
+  // Historical: Puell > 4 = cycle top (sell), Puell < 0.5 = cycle bottom (buy)
+  let signal = 'neutral';
+  if (puell > 2.5) signal = 'bearish';
+  else if (puell < 0.6) signal = 'bullish';
+  return { value: puell, signal, todayRevenue, avgRevenue, hasData: true };
 }
 
 // ===== WEIGHT MANAGER =====
@@ -506,6 +565,10 @@ function calcRecommendation(indicators, weights) {
   if (indicators.mvrv && indicators.mvrv.hasData) {
     factors.push(add('⑩ MVRV Z', indicators.mvrv.signal, w.mvrv || 10));
   }
+  // Puell Multiple (miner revenue vs 365d avg — cycle top/bottom signal)
+  if (indicators.puellMultiple && indicators.puellMultiple.hasData) {
+    factors.push(add('⑪ Puell Multiple', indicators.puellMultiple.signal, 10));
+  }
   // Hash Ribbons (miner capitulation — strong cycle bottom signal)
   if (indicators.hashRibbons && indicators.hashRibbons.hasData) {
     const hrWeight = 14;
@@ -554,6 +617,41 @@ async function fetchBTCChart(days) {
     prices: d.map(k => parseFloat(k[4])),
     volumes: d.map(k => parseFloat(k[5]))
   };
+}
+
+// Fetch daily candles with pagination for >1000 days (for cycle indicators)
+async function fetchDailyCandles(minDays) {
+  const limit = Math.min(minDays, 1000);
+  const url = `${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&limit=${limit}`;
+  const r = await fetch(url);
+  const d = await r.json();
+  let candles = d.map(k => ({ t: k[0], c: parseFloat(k[4]), v: parseFloat(k[5]) }));
+  // Paginate if we need more than 1000
+  if (minDays > 1000 && candles.length === 1000) {
+    const endTime = candles[0].t - 1;
+    const remaining = minDays - 1000;
+    const url2 = `${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&endTime=${endTime}&limit=${Math.min(remaining, 1000)}`;
+    const r2 = await fetch(url2);
+    const d2 = await r2.json();
+    const older = d2.map(k => ({ t: k[0], c: parseFloat(k[4]), v: parseFloat(k[5]) }));
+    candles = [...older, ...candles];
+  }
+  return candles;
+}
+
+// Block reward schedule for Puell Multiple
+function getBlockReward(date) {
+  const halvingDates = [
+    new Date('2012-11-28'),
+    new Date('2016-07-09'),
+    new Date('2020-05-11'),
+    new Date('2024-04-20'),
+  ];
+  let reward = 50;
+  for (const h of halvingDates) {
+    if (date >= h) reward /= 2;
+  }
+  return reward;
 }
 async function fetchGlobal() {
   const r = await fetch(API.GLOBAL);
@@ -840,7 +938,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -850,7 +948,7 @@ function renderUI(data) {
   const se = $('signalValue');
   se.textContent = rec.action;
   se.className = 'metric-signal ' + rec.action.toLowerCase();
-  $('signalStrength').textContent = 'Confidence: ' + rec.score + '%';
+  $('signalStrength').textContent = 'Signal Score: ' + rec.score + '%';
 
   $('hashValue').textContent = fmtHash(hashNum);
   const hashSub = $('hashSub');
@@ -1099,16 +1197,19 @@ function renderUI(data) {
       if (nupl.hasData) {
         nuplEl.textContent = (nupl.value >= 0 ? '+' : '') + nupl.value.toFixed(1) + '%';
         nuplEl.className = 'onchain-value ' + nupl.signal;
+        if (nupl.label) nuplEl.title = nupl.label;
       } else {
         nuplEl.textContent = '—';
       }
     }
     if (nuplFill) {
-      const w = nupl.hasData ? clamp(50 + nupl.value / 2, 0, 100) : 0;
+      const w = nupl.hasData ? clamp(50 + nupl.value / 1.5, 0, 100) : 0;
       nuplFill.style.width = w + '%';
       nuplFill.style.background = nupl.signal === 'bearish' ? getCssVar('--red') : nupl.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
-    if (nuplSub) nuplSub.textContent = nupl.hasData ? `vs SMA200: $${Math.round(nupl.sma200).toLocaleString()}` : 'Need 200+ days';
+    if (nuplSub) nuplSub.textContent = nupl.hasData
+      ? `Realized: $${Math.round(nupl.realizedPrice).toLocaleString()} · ${nupl.label || ''} (${nupl.maLen}d MA)`
+      : 'Need 365+ daily candles';
   }
 
   if (mvrv) {
@@ -1117,21 +1218,129 @@ function renderUI(data) {
     const mvrvSub = $('mvrvSub');
     if (mvrvEl) {
       if (mvrv.hasData) {
-        mvrvEl.textContent = (mvrv.value >= 0 ? '+' : '') + mvrv.value.toFixed(2);
+        mvrvEl.textContent = 'Z:' + (mvrv.value >= 0 ? '+' : '') + mvrv.value.toFixed(2);
         mvrvEl.className = 'onchain-value ' + mvrv.signal;
+        if (mvrv.mvrv) mvrvEl.title = 'MVRV Ratio: ' + mvrv.mvrv.toFixed(2);
       } else {
         mvrvEl.textContent = '—';
       }
     }
     if (mvrvFill) {
-      const w = mvrv.hasData ? clamp(50 + mvrv.value * 5, 0, 100) : 0;
+      const w = mvrv.hasData ? clamp(50 + mvrv.value * 8, 0, 100) : 0;
       mvrvFill.style.width = w + '%';
       mvrvFill.style.background = mvrv.signal === 'bearish' ? getCssVar('--red') : mvrv.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
-    if (mvrvSub) mvrvSub.textContent = mvrv.hasData ? 'StdDev: $' + Math.round(mvrv.sd).toLocaleString() : 'Need 365+ days';
+    if (mvrvSub) mvrvSub.textContent = mvrv.hasData
+      ? `Ratio: ${mvrv.mvrv ? mvrv.mvrv.toFixed(2) + 'x' : '—'} · ${mvrv.maLen || 365}d MA`
+      : 'Need 365+ daily candles';
+  }
+
+  // Puell Multiple
+  if (puellMultiple) {
+    const puellEl = $('puellValue');
+    if (puellEl) {
+      if (puellMultiple.hasData) {
+        puellEl.textContent = puellMultiple.value.toFixed(2);
+        puellEl.className = 'onchain-value ' + puellMultiple.signal;
+      } else {
+        puellEl.textContent = '—';
+      }
+    }
+    const puellFill = $('puellFill');
+    if (puellFill) {
+      const w = puellMultiple.hasData ? clamp(puellMultiple.value * 20, 0, 100) : 0;
+      puellFill.style.width = w + '%';
+      puellFill.style.background = puellMultiple.signal === 'bearish' ? getCssVar('--red') : puellMultiple.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
+    }
+    const puellSub = $('puellSub');
+    if (puellSub) puellSub.textContent = puellMultiple.hasData
+      ? `Rev: $${(puellMultiple.todayRevenue / 1e6).toFixed(1)}M vs avg $${(puellMultiple.avgRevenue / 1e6).toFixed(1)}M`
+      : 'Need 365+ daily candles';
   }
 
   $('lastUpdated').textContent = 'Updated: ' + lastUpdated;
+
+  // ===== CYCLE POSITION GAUGE =====
+  const cycleIndicators = [];
+  let cycleScore = 50; // 0=bottom, 50=neutral, 100=top
+
+  // Pi Cycle (weight: 25)
+  if (piCycle) {
+    let pcScore = 50;
+    if (piCycle.above) pcScore = 95;
+    else if (piCycle.ratio < 0.7) pcScore = 10;
+    else pcScore = clamp(piCycle.ratio * 50, 20, 80);
+    cycleIndicators.push({ name: 'Pi Cycle', score: pcScore, signal: piCycle.signal });
+  }
+  // Halving (weight: 20)
+  if (halving) {
+    let hScore = 50;
+    if (halving.zoneClass === 'zone-early') hScore = 20;
+    else if (halving.zoneClass === 'zone-profit') hScore = 60;
+    else if (halving.zoneClass === 'zone-distribution') hScore = 90;
+    else if (halving.zoneClass === 'zone-dca') hScore = 10;
+    cycleIndicators.push({ name: 'Halving', score: hScore, signal: halving.signal });
+  }
+  // NUPL (weight: 20)
+  if (nupl && nupl.hasData) {
+    let nScore = clamp(50 + nupl.value * 1.2, 0, 100);
+    cycleIndicators.push({ name: 'NUPL', score: nScore, signal: nupl.signal });
+  }
+  // MVRV (weight: 15)
+  if (mvrv && mvrv.hasData) {
+    let mScore = clamp(50 + mvrv.value * 8, 0, 100);
+    cycleIndicators.push({ name: 'MVRV', score: mScore, signal: mvrv.signal });
+  }
+  // Puell (weight: 10)
+  if (puellMultiple && puellMultiple.hasData) {
+    let pScore = clamp(puellMultiple.value * 25, 0, 100);
+    cycleIndicators.push({ name: 'Puell', score: pScore, signal: puellMultiple.signal });
+  }
+  // Hash Ribbons (weight: 10)
+  if (hashRibbons && hashRibbons.hasData) {
+    let hrScore = 50;
+    if (hashRibbons.capitulationStarted) hrScore = 5;
+    else if (hashRibbons.justRecovered) hrScore = 15;
+    else if (hashRibbons.recovering) hrScore = 25;
+    cycleIndicators.push({ name: 'Hash Ribbons', score: hrScore, signal: hashRibbons.signal });
+  }
+
+  if (cycleIndicators.length > 0) {
+    cycleScore = Math.round(avg(cycleIndicators.map(i => i.score)));
+  }
+
+  // Update gauge marker
+  const gaugeMarker = $('cycleGaugeMarker');
+  if (gaugeMarker) gaugeMarker.style.left = cycleScore + '%';
+  const gaugeBubble = $('cycleGaugeBubble');
+  if (gaugeBubble) {
+    gaugeBubble.textContent = cycleScore + '%';
+    const color = cycleScore > 70 ? getCssVar('--red') : cycleScore < 30 ? getCssVar('--green') : getCssVar('--orange');
+    gaugeBubble.style.background = color;
+    gaugeBubble.style.color = cycleScore > 70 || cycleScore < 30 ? '#000' : '#fff';
+  }
+
+  // Update label
+  const cycleLabel = $('cyclePositionLabel');
+  if (cycleLabel) {
+    let label = 'Neutral';
+    if (cycleScore > 75) label = '⚠ Near Cycle Top — Take Profit';
+    else if (cycleScore > 60) label = 'Profit Zone — Watch for Exit';
+    else if (cycleScore < 25) label = '🟢 Accumulation Zone — DCA';
+    else if (cycleScore < 40) label = 'Approaching Bottom — Prepare to Buy';
+    cycleLabel.textContent = label;
+    cycleLabel.style.color = cycleScore > 70 ? getCssVar('--red') : cycleScore < 30 ? getCssVar('--green') : getCssVar('--orange');
+  }
+
+  // Update indicator breakdown
+  const gaugeInds = $('cycleGaugeIndicators');
+  if (gaugeInds) {
+    gaugeInds.innerHTML = cycleIndicators.map(i => {
+      const cls = i.score > 65 ? 'bearish' : i.score < 35 ? 'bullish' : 'neutral';
+      const arrow = i.score > 65 ? '↑' : i.score < 35 ? '↓' : '→';
+      return `<span class="cycle-ind ${cls}">${i.name}: ${arrow} ${Math.round(i.score)}</span>`;
+    }).join('');
+  }
 }
 
 // ===== TRADINGVIEW =====
@@ -1245,11 +1454,11 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
-      fetchM2(), fetchFedBalance(),
+      fetchM2(), fetchFedBalance(), fetchDailyCandles(1500),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1264,6 +1473,8 @@ async function refreshDashboard() {
     const dxyValue = dxyRes.status === 'fulfilled' ? dxyRes.value : null;
     const m2Data = m2Res.status === 'fulfilled' ? m2Res.value : null;
     const fedData = fedRes.status === 'fulfilled' ? fedRes.value : null;
+    const dailyCandles = dailyCandlesRes.status === 'fulfilled' ? dailyCandlesRes.value : [];
+    const dailyPrices = dailyCandles.map(c => c.c);
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1281,10 +1492,11 @@ async function refreshDashboard() {
     const uvov = calcUVOV(prices);
     const halving = calcHalvingCycle();
     const fearGreed = calcFearGreed(fearGreedData);
-    const piCycle = calcPiCycle(prices);
+    const piCycle = calcPiCycle(dailyPrices.length >= 350 ? dailyPrices : prices);
     const divergence = calcDivergence(prices);
-    const nupl = calcNUPL(prices);
-    const mvrv = calcMVRVZScore(prices);
+    const nupl = calcNUPL(dailyPrices.length >= 365 ? dailyPrices : prices);
+    const mvrv = calcMVRVZScore(dailyPrices.length >= 365 ? dailyPrices : prices);
+    const puellMultiple = calcPuellMultiple(dailyCandles.length >= 365 ? dailyCandles : null);
     const hashRibbons = calcHashRibbons(hr3mData);
     const usdtDominance = calcUSDTDominance(usdtData, globalData);
     const dxySignal = calcDXYSignal(dxyValue);
@@ -1303,7 +1515,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, hashRibbons, m2Signal, fedSignal };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
@@ -1312,7 +1524,7 @@ async function refreshDashboard() {
     renderUI({
       price: priceData.price, change24h: priceData.change24h,
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
-      nupl, mvrv, chainStats, globalData,
+      nupl, mvrv, puellMultiple, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
       hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal,
     });

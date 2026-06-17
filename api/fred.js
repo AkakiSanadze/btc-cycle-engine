@@ -14,7 +14,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const apiKey = 'REDACTED_FRED_API_KEY';
+    const apiKey = process.env.FRED_API_KEY || 'REDACTED_FRED_API_KEY';
     const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${series}&api_key=${apiKey}&file_type=json&sort_order=desc`;
     const r = await fetch(url);
     if (!r.ok) {

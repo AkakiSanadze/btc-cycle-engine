@@ -1546,3 +1546,119 @@ body {
   .ht-segment-label { display: none; }
   .halving-timeline { height: 32px; }
 }
+
+/* ===== CYCLE POSITION GAUGE ===== */
+.cycle-position-section {
+  padding: 16px 20px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cycle-position-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.cycle-position-header h2 {
+  font-size: 14px;
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.cycle-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cycle-gauge-track {
+  position: relative;
+  height: 36px;
+  border-radius: 18px;
+  overflow: visible;
+  display: flex;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+.cycle-gauge-zone {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.cycle-zone-bottom {
+  background: linear-gradient(90deg, var(--green-alpha-30), var(--green-alpha-12));
+  border-radius: 18px 0 0 18px;
+  color: var(--green);
+}
+
+.cycle-zone-mid {
+  background: var(--orange-alpha-12);
+  color: var(--orange);
+}
+
+.cycle-zone-top {
+  background: linear-gradient(90deg, var(--red-alpha-12), var(--red-alpha-30));
+  border-radius: 0 18px 18px 0;
+  color: var(--red);
+}
+
+.cycle-gauge-marker {
+  position: absolute;
+  top: -8px;
+  bottom: -8px;
+  width: 4px;
+  background: var(--accent);
+  border-radius: 2px;
+  transform: translateX(-50%);
+  transition: left 0.5s ease;
+  z-index: 2;
+}
+
+.cycle-gauge-bubble {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--accent);
+  color: #000;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+
+.cycle-gauge-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.cycle-ind {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.cycle-ind.bullish { color: var(--green); border-color: var(--green-alpha-30); }
+.cycle-ind.bearish { color: var(--red); border-color: var(--red-alpha-30); }
+
+@media (max-width: 600px) {
+  .cycle-position-section { padding: 10px 12px; }
+  .cycle-gauge-zone { font-size: 8px; }
+  .cycle-ind { font-size: 10px; padding: 1px 6px; }
+}

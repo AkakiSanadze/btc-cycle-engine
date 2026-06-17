@@ -15,7 +15,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <div class="app-viewport">
@@ -109,6 +109,31 @@
         </div>
         <div class="tv-section" id="tvSection">
           <div id="tv-chart"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="cycle-position-section">
+      <div class="cycle-position-header">
+        <h2>🎯 Cycle Position</h2>
+        <span class="chart-note" id="cyclePositionLabel">—</span>
+      </div>
+      <div class="cycle-gauge">
+        <div class="cycle-gauge-track">
+          <div class="cycle-gauge-zone cycle-zone-bottom" title="Accumulation">BOTTOM</div>
+          <div class="cycle-gauge-zone cycle-zone-mid" title="Neutral">NEUTRAL</div>
+          <div class="cycle-gauge-zone cycle-zone-top" title="Distribution">TOP</div>
+          <div class="cycle-gauge-marker" id="cycleGaugeMarker">
+            <div class="cycle-gauge-bubble" id="cycleGaugeBubble">—</div>
+          </div>
+        </div>
+        <div class="cycle-gauge-indicators" id="cycleGaugeIndicators">
+          <span class="cycle-ind">Pi Cycle: —</span>
+          <span class="cycle-ind">Halving: —</span>
+          <span class="cycle-ind">NUPL: —</span>
+          <span class="cycle-ind">MVRV: —</span>
+          <span class="cycle-ind">Puell: —</span>
+          <span class="cycle-ind">Hash Ribbons: —</span>
         </div>
       </div>
     </div>
@@ -213,16 +238,22 @@
           <div class="onchain-sub" id="usdtDomSub">—</div>
         </div>
         <div class="onchain-card" id="nuplCard">
-          <div class="onchain-label">NUPL <span class="onchain-proxy">(proxy)</span></div>
+          <div class="onchain-label">NUPL <span class="onchain-proxy">(4yr MA)</span></div>
           <div class="onchain-value" id="nuplValue">—</div>
           <div class="onchain-sub" id="nuplSub">—</div>
           <div class="onchain-bar"><div class="onchain-fill" id="nuplFill"></div></div>
         </div>
         <div class="onchain-card" id="mvrvCard">
-          <div class="onchain-label">MVRV Z-Score <span class="onchain-proxy">(proxy)</span></div>
+          <div class="onchain-label">MVRV Z-Score <span class="onchain-proxy">(4yr MA)</span></div>
           <div class="onchain-value" id="mvrvValue">—</div>
           <div class="onchain-sub" id="mvrvSub">—</div>
           <div class="onchain-bar"><div class="onchain-fill" id="mvrvFill"></div></div>
+        </div>
+        <div class="onchain-card" id="puellCard">
+          <div class="onchain-label">Puell Multiple</div>
+          <div class="onchain-value" id="puellValue">—</div>
+          <div class="onchain-sub" id="puellSub">—</div>
+          <div class="onchain-bar"><div class="onchain-fill" id="puellFill"></div></div>
         </div>
         <div class="onchain-card" id="etfCard">
           <div class="onchain-label">US Spot ETF Net Flow <span class="onchain-proxy">(24h)</span></div>
@@ -565,6 +596,6 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://s3.tradingview.com/tv.js"></script>
-  <script src="script.js?v=4"></script>
+  <script src="script.js?v=5"></script>
 </body>
 </html>
