@@ -14,7 +14,7 @@
 - **Smart Alerts** — Browser notifications when detected patterns match your criteria
 - **Signal History** — Timestamped record with full indicator breakdown
 - **Keyboard Shortcuts** — R=Refresh, 1-4=Timeframes, F=Fullscreen, ?=Help
-- **Dark Theme** — Optimized for extended monitoring sessions
+- **System-Aware Theme** — Dark / Light / System with one-click toggle and localStorage persistence
 
 ## Tech Stack
 

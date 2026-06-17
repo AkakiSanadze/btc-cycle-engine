@@ -4,7 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BTC Signal Dashboard</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <script>
+    (function() {
+      const saved = localStorage.getItem('btc_theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+      } else if (saved === 'system' || !saved) {
+        const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+        if (prefersLight) document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <div class="app-viewport">
@@ -21,6 +32,11 @@
         <button id="refreshBtn" class="btn" title="Refresh data">
           <span class="refresh-icon">⟳</span>
         </button>
+        <div class="theme-switcher" id="themeSwitcher">
+          <button class="theme-btn" data-theme="dark" title="Dark theme">🌙</button>
+          <button class="theme-btn" data-theme="light" title="Light theme">☀️</button>
+          <button class="theme-btn" data-theme="system" title="System preference">💻</button>
+        </div>
       </div>
     </header>
 
@@ -533,6 +549,6 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://s3.tradingview.com/tv.js"></script>
-  <script src="script.js?v=3"></script>
+  <script src="script.js?v=4"></script>
 </body>
 </html>

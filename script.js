@@ -61,6 +61,58 @@ function stdDev(arr) {
 }
 function round(v) { return Math.round(v); }
 
+// ===== THEME MANAGER =====
+const THEME_STORAGE_KEY = 'btc_theme';
+function resolveSystemTheme() {
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+function getStoredTheme() {
+  try { return localStorage.getItem(THEME_STORAGE_KEY); } catch { return null; }
+}
+function getCurrentTheme() {
+  const saved = getStoredTheme();
+  if (saved === 'light' || saved === 'dark') return saved;
+  return resolveSystemTheme();
+}
+function setTheme(mode) {
+  try {
+    if (mode === 'system') {
+      localStorage.removeItem(THEME_STORAGE_KEY);
+      const sys = resolveSystemTheme();
+      document.documentElement.setAttribute('data-theme', sys);
+    } else {
+      localStorage.setItem(THEME_STORAGE_KEY, mode);
+      document.documentElement.setAttribute('data-theme', mode);
+    }
+  } catch (e) { /* ignore private mode errors */ }
+  updateThemeButtons(mode);
+  window.dispatchEvent(new CustomEvent('themechange', { detail: { mode: mode === 'system' ? resolveSystemTheme() : mode } }));
+}
+function updateThemeButtons(activeMode) {
+  const saved = getStoredTheme();
+  const mode = activeMode || saved || 'system';
+  document.querySelectorAll('.theme-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.theme === mode);
+  });
+}
+function initThemeSwitcher() {
+  const saved = getStoredTheme();
+  updateThemeButtons(saved || 'system');
+  document.getElementById('themeSwitcher')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.theme-btn');
+    if (btn) setTheme(btn.dataset.theme);
+  });
+  const mq = window.matchMedia('(prefers-color-scheme: light)');
+  if (mq.addEventListener) {
+    mq.addEventListener('change', () => { if (!getStoredTheme()) setTheme('system'); });
+  } else if (mq.addListener) {
+    mq.addListener(() => { if (!getStoredTheme()) setTheme('system'); });
+  }
+}
+function getCssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
 // ===== SMA / EMA / RSI / STOCH / CCI (close-only) =====
 function calcSMA(data, p) {
   if (data.length < p) return null;
@@ -813,7 +865,7 @@ function renderUI(data) {
     $('fngLabel').textContent = fearGreed.classification;
     $('fngFill').style.width = fearGreed.value + '%';
     const fngEl = $('fngValue');
-    fngEl.style.color = fearGreed.value < 30 ? '#00ff88' : fearGreed.value > 70 ? '#ff4444' : '#ffa500';
+    fngEl.style.color = fearGreed.value < 30 ? getCssVar('--green') : fearGreed.value > 70 ? getCssVar('--red') : getCssVar('--orange');
     $('fngTrend').textContent = 'Trend: ' + (fearGreed.trend > 0 ? '+' : '') + fearGreed.trend;
   }
 
@@ -825,15 +877,15 @@ function renderUI(data) {
     if (piCycle.above) {
       piSignal.textContent = '⚠ TOP SIGNAL';
       piSignal.className = 'indicator-status bearish';
-      $('piCycleDist').style.color = '#ff4444';
+      $('piCycleDist').style.color = getCssVar('--red');
     } else if (piCycle.ratio < 0.7) {
       piSignal.textContent = 'Accumulation Zone';
       piSignal.className = 'indicator-status bullish';
-      $('piCycleDist').style.color = '#00ff88';
+      $('piCycleDist').style.color = getCssVar('--green');
     } else {
       piSignal.textContent = 'Neutral';
       piSignal.className = 'indicator-status neutral';
-      $('piCycleDist').style.color = '#ffa500';
+      $('piCycleDist').style.color = getCssVar('--orange');
     }
     $('piCycleFill').style.width = (piCycle.ratio * 100) + '%';
   }
@@ -866,7 +918,7 @@ function renderUI(data) {
   const phaseEl = $('halvingPhase');
   if (phaseEl) {
     phaseEl.textContent = halving.zone;
-    phaseEl.style.color = halving.signal === 'bullish' ? '#00ff88' : halving.signal === 'bearish' ? '#ff4444' : '#ffa500';
+    phaseEl.style.color = halving.signal === 'bullish' ? getCssVar('--green') : halving.signal === 'bearish' ? getCssVar('--red') : getCssVar('--orange');
   }
   const weeksEl = $('halvingWeeks');
   if (weeksEl) weeksEl.textContent = halving.weeksSince + ' (' + halving.daysSince + 'd)';
@@ -898,13 +950,13 @@ function renderUI(data) {
     const hrStatusIcon = $('hrStatusIcon');
     if (hrStatusIcon) hrStatusIcon.textContent = hashRibbons.icon;
     const hrStatusLabel = $('hrStatusLabel');
-    if (hrStatusLabel) { hrStatusLabel.textContent = hashRibbons.status; hrStatusLabel.style.color = hashRibbons.signal === 'bullish' ? '#00ff88' : '#ff4444'; }
+    if (hrStatusLabel) { hrStatusLabel.textContent = hashRibbons.status; hrStatusLabel.style.color = hashRibbons.signal === 'bullish' ? getCssVar('--green') : getCssVar('--red'); }
     const hrSma30 = $('hrSma30');
     if (hrSma30) hrSma30.textContent = (hashRibbons.sma30 / 1e18).toFixed(1) + ' EH/s';
     const hrSma60 = $('hrSma60');
     if (hrSma60) hrSma60.textContent = (hashRibbons.sma60 / 1e18).toFixed(1) + ' EH/s';
     const hrDelta = $('hrDelta');
-    if (hrDelta) { hrDelta.textContent = (hashRibbons.deltaPct >= 0 ? '+' : '') + hashRibbons.deltaPct.toFixed(2) + '%'; hrDelta.style.color = hashRibbons.deltaPct >= 0 ? '#00ff88' : '#ff4444'; }
+    if (hrDelta) { hrDelta.textContent = (hashRibbons.deltaPct >= 0 ? '+' : '') + hashRibbons.deltaPct.toFixed(2) + '%'; hrDelta.style.color = hashRibbons.deltaPct >= 0 ? getCssVar('--green') : getCssVar('--red'); }
 
     // Timeline — show capitulation zones
     const capFill = $('hrtCapitulation');
@@ -944,7 +996,7 @@ function renderUI(data) {
 
   // Total score bar
   const scoreFill = $('scoreFill');
-  if (scoreFill) { scoreFill.style.width = rec.score + '%'; scoreFill.style.background = rec.score >= 60 ? '#00ff88' : rec.score >= 45 ? '#ffa500' : '#ff4444'; }
+  if (scoreFill) { scoreFill.style.width = rec.score + '%'; scoreFill.style.background = rec.score >= 60 ? getCssVar('--green') : rec.score >= 45 ? getCssVar('--orange') : getCssVar('--red'); }
 
   // On-chain metrics
   if (chainStats) {
@@ -1039,7 +1091,7 @@ function renderUI(data) {
     if (nuplFill) {
       const w = nupl.hasData ? clamp(50 + nupl.value / 2, 0, 100) : 0;
       nuplFill.style.width = w + '%';
-      nuplFill.style.background = nupl.signal === 'bearish' ? '#ff4444' : nupl.signal === 'bullish' ? '#00ff88' : '#ffa500';
+      nuplFill.style.background = nupl.signal === 'bearish' ? getCssVar('--red') : nupl.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
     if (nuplSub) nuplSub.textContent = nupl.hasData ? `vs SMA200: $${Math.round(nupl.sma200).toLocaleString()}` : 'Need 200+ days';
   }
@@ -1059,7 +1111,7 @@ function renderUI(data) {
     if (mvrvFill) {
       const w = mvrv.hasData ? clamp(50 + mvrv.value * 5, 0, 100) : 0;
       mvrvFill.style.width = w + '%';
-      mvrvFill.style.background = mvrv.signal === 'bearish' ? '#ff4444' : mvrv.signal === 'bullish' ? '#00ff88' : '#ffa500';
+      mvrvFill.style.background = mvrv.signal === 'bearish' ? getCssVar('--red') : mvrv.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
     if (mvrvSub) mvrvSub.textContent = mvrv.hasData ? 'StdDev: $' + Math.round(mvrv.sd).toLocaleString() : 'Need 365+ days';
   }
@@ -1068,33 +1120,44 @@ function renderUI(data) {
 }
 
 // ===== TRADINGVIEW =====
+function getTradingViewOverrides() {
+  const theme = getCurrentTheme();
+  return {
+    theme: theme,
+    toolbar_bg: getCssVar('--bg-card'),
+    overrides: {
+      'paneProperties.background': getCssVar('--bg-chart'),
+      'paneProperties.vertGridProperties.color': getCssVar('--grid-color'),
+      'paneProperties.horzGridProperties.color': getCssVar('--grid-color'),
+      'scalesProperties.textColor': getCssVar('--text-muted'),
+      'mainSeriesProperties.candleStyle.upColor': getCssVar('--green'),
+      'mainSeriesProperties.candleStyle.downColor': getCssVar('--red'),
+      'mainSeriesProperties.candleStyle.wickUpColor': getCssVar('--green'),
+      'mainSeriesProperties.candleStyle.wickDownColor': getCssVar('--red'),
+    },
+  };
+}
+
 function initTradingView() {
   if (typeof TradingView === 'undefined') { setTimeout(initTradingView, 500); return; }
+  const container = document.getElementById('tv-chart');
+  if (!container) return;
+  container.innerHTML = '';
+  const themeCfg = getTradingViewOverrides();
   new TradingView.widget({
     container_id: 'tv-chart',
     symbol: 'BINANCE:BTCUSDT',
     interval: '1M',
     timezone: 'Etc/UTC',
-    theme: 'dark',
     style: '1',
     autosize: true,
     locale: 'en',
-    toolbar_bg: '#1a1f2e',
     enable_publishing: false,
     hide_side_toolbar: false,
     allow_symbol_change: false,
     studies: ['RSI@tv-basicstudies', 'MACD@tv-basicstudies', 'StochasticRSI@tv-basicstudies', 'CCI@tv-basicstudies', 'BB@tv-basicstudies'],
-    overrides: {
-      'paneProperties.background': '#0a0e17',
-      'paneProperties.vertGridProperties.color': '#1a1f2e',
-      'paneProperties.horzGridProperties.color': '#1a1f2e',
-      'scalesProperties.textColor': '#666',
-      'mainSeriesProperties.candleStyle.upColor': '#00ff88',
-      'mainSeriesProperties.candleStyle.downColor': '#ff4444',
-      'mainSeriesProperties.candleStyle.wickUpColor': '#00ff88',
-      'mainSeriesProperties.candleStyle.wickDownColor': '#ff4444',
-    },
     disabled_features: ['use_localstorage_for_settings', 'volume_force_overlay'],
+    ...themeCfg,
   });
 }
 
@@ -1801,10 +1864,10 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
   canvas.height = rect.height * dpr;
   ctx.scale(dpr, dpr);
   const W = rect.width, H = rect.height;
-  ctx.fillStyle = '#0a0e17';
+  ctx.fillStyle = getCssVar('--bg-panel');
   ctx.fillRect(0, 0, W, H);
   if (!ohlc || ohlc.length < 2) {
-    ctx.fillStyle = '#555'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = getCssVar('--text-disabled'); ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
     ctx.fillText('Awaiting data…', W / 2, H / 2);
     return;
   }
@@ -1819,11 +1882,11 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
   minP -= pRange * 0.05; maxP += pRange * 0.05;
   const yOf = p => padT + (1 - (p - minP) / (maxP - minP)) * ch;
   const xOf = i => padL + (i / (ohlc.length - 1)) * cw;
-  ctx.strokeStyle = '#1a1f2e'; ctx.lineWidth = 1;
+  ctx.strokeStyle = getCssVar('--grid-color'); ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const y = padT + (i / 4) * ch;
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + cw, y); ctx.stroke();
-    ctx.fillStyle = '#666'; ctx.font = '10px monospace'; ctx.textAlign = 'right';
+    ctx.fillStyle = getCssVar('--text-muted'); ctx.font = '10px monospace'; ctx.textAlign = 'right';
     const p = maxP - (i / 4) * (maxP - minP);
     ctx.fillText('$' + p.toFixed(0), padL + cw + 75, y + 3);
   }
@@ -1831,17 +1894,17 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
     ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
     for (const l of srLevels) {
       const y = yOf(l.price);
-      ctx.strokeStyle = l.type === 'R' ? 'rgba(255,68,68,0.4)' : 'rgba(0,255,136,0.4)';
+      ctx.strokeStyle = l.type === 'R' ? getCssVar('--red-alpha-40') : getCssVar('--green-alpha-40');
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + cw, y); ctx.stroke();
-      ctx.fillStyle = l.type === 'R' ? '#ff6666' : '#66ff99';
+      ctx.fillStyle = l.type === 'R' ? getCssVar('--red-soft') : getCssVar('--green-soft');
       ctx.font = 'bold 9px monospace'; ctx.textAlign = 'left';
       ctx.fillText((l.type === 'R' ? 'R ' : 'S ') + fmtPrice(l.price), padL + cw + 4, y - 2);
     }
     ctx.setLineDash([]);
   }
   const grad = ctx.createLinearGradient(0, padT, 0, padT + ch);
-  grad.addColorStop(0, 'rgba(247,147,26,0.25)');
-  grad.addColorStop(1, 'rgba(247,147,26,0.02)');
+  grad.addColorStop(0, getCssVar('--accent-alpha-25'));
+  grad.addColorStop(1, getCssVar('--accent-alpha-2'));
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(xOf(0), yOf(closes[0]));
@@ -1849,7 +1912,7 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
   ctx.lineTo(xOf(closes.length - 1), padT + ch);
   ctx.lineTo(xOf(0), padT + ch);
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#f7931a'; ctx.lineWidth = 1.5;
+  ctx.strokeStyle = getCssVar('--accent'); ctx.lineWidth = 1.5;
   ctx.beginPath();
   for (let i = 0; i < closes.length; i++) {
     const x = xOf(i), y = yOf(closes[i]);
@@ -1859,9 +1922,9 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
   if (patterns && patterns.length) {
     for (const p of patterns) {
       const isHL = highlighted && p.n === highlighted.n;
-      ctx.strokeStyle = p.d === 'bullish' ? (isHL ? '#00ff88' : 'rgba(0,255,136,0.4)') :
-                        p.d === 'bearish' ? (isHL ? '#ff4444' : 'rgba(255,68,68,0.4)') :
-                        (isHL ? '#ffa500' : 'rgba(255,165,0,0.3)');
+      ctx.strokeStyle = p.d === 'bullish' ? (isHL ? getCssVar('--green') : getCssVar('--green-alpha-40')) :
+                        p.d === 'bearish' ? (isHL ? getCssVar('--red') : getCssVar('--red-alpha-40')) :
+                        (isHL ? getCssVar('--orange') : getCssVar('--orange-alpha-30'));
       ctx.lineWidth = isHL ? 2.5 : 1.2;
       const startI = Math.max(0, ohlc.length - 30);
       const endI = ohlc.length - 1;
@@ -1892,17 +1955,17 @@ function drawPatternCanvas(ohlc, patterns, srLevels, highlighted) {
     }
   }
   const lastX = xOf(closes.length - 1), lastY = yOf(closes[closes.length - 1]);
-  ctx.fillStyle = '#f7931a';
+  ctx.fillStyle = getCssVar('--accent');
   ctx.beginPath(); ctx.arc(lastX, lastY, 4, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#f7931a'; ctx.lineWidth = 1.5;
+  ctx.strokeStyle = getCssVar('--accent'); ctx.lineWidth = 1.5;
   ctx.setLineDash([2, 4]);
   ctx.beginPath(); ctx.moveTo(lastX, padT); ctx.lineTo(lastX, padT + ch); ctx.stroke();
   ctx.setLineDash([]);
   const lastDate = new Date(ohlc[ohlc.length - 1].t);
   const dateStr = lastDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  ctx.fillStyle = '#f7931a'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillStyle = getCssVar('--accent'); ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
   ctx.fillText(fmtPrice(closes[closes.length - 1]), padL + cw - 6, padT + 14);
-  ctx.fillStyle = '#888'; ctx.font = '9px monospace'; ctx.textAlign = 'center';
+  ctx.fillStyle = getCssVar('--text-muted'); ctx.font = '9px monospace'; ctx.textAlign = 'center';
   ctx.fillText(dateStr, lastX, padT + ch + 14);
   const firstDate = new Date(ohlc[0].t);
   const firstStr = firstDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -2260,6 +2323,13 @@ document.body.appendChild(kbdHint);
 window.addEventListener('resize', () => {
   if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => drawPatternCanvas(lastOhlcForCanvas, lastRenderedPatterns, lastSRForCanvas, lastCurrentPrice));
 });
+
+window.addEventListener('themechange', () => {
+  initTradingView();
+  if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(() => drawPatternCanvas(lastOhlcForCanvas, lastRenderedPatterns, lastSRForCanvas, lastCurrentPrice));
+});
+
+initThemeSwitcher();
 
 if ('Notification' in window && Notification.permission === 'default') {
   setTimeout(() => Notification.requestPermission(), 3000);
