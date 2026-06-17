@@ -8,6 +8,7 @@ const API = {
   USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
   FOREX: 'https://open.er-api.com/v6/latest/USD',
   FRED: (series) => `/api/fred?series=${series}`,
+  ONCHAIN: '/api/onchain',
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
@@ -639,7 +640,18 @@ async function fetchDailyCandles(minDays) {
   return candles;
 }
 
-// Block reward schedule for Puell Multiple
+// ===== FETCH REAL ON-CHAIN DATA (CoinMetrics Community API via /api/onchain) =====
+async function fetchOnChain() {
+  try {
+    const r = await fetch(API.ONCHAIN);
+    if (!r.ok) return null;
+    const d = await r.json();
+    if (!d.success) return null;
+    return d;
+  } catch { return null; }
+}
+
+// Block reward schedule for Puell Multiple (fallback only)
 function getBlockReward(date) {
   const halvingDates = [
     new Date('2012-11-28'),
@@ -1208,7 +1220,7 @@ function renderUI(data) {
       nuplFill.style.background = nupl.signal === 'bearish' ? getCssVar('--red') : nupl.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
     if (nuplSub) nuplSub.textContent = nupl.hasData
-      ? `Realized: $${Math.round(nupl.realizedPrice).toLocaleString()} · ${nupl.label || ''} (${nupl.maLen}d MA)`
+      ? `Realized: $${Math.round(nupl.realizedPrice).toLocaleString()} · ${nupl.label || ''}${nupl.source === 'CoinMetrics' ? ' (on-chain)' : ` (${nupl.maLen}d MA)`}`
       : 'Need 365+ daily candles';
   }
 
@@ -1231,7 +1243,7 @@ function renderUI(data) {
       mvrvFill.style.background = mvrv.signal === 'bearish' ? getCssVar('--red') : mvrv.signal === 'bullish' ? getCssVar('--green') : getCssVar('--orange');
     }
     if (mvrvSub) mvrvSub.textContent = mvrv.hasData
-      ? `Ratio: ${mvrv.mvrv ? mvrv.mvrv.toFixed(2) + 'x' : '—'} · ${mvrv.maLen || 365}d MA`
+      ? `Ratio: ${mvrv.mvrv ? mvrv.mvrv.toFixed(2) + 'x' : '—'}${mvrv.source === 'CoinMetrics' ? ' · on-chain' : ` · ${mvrv.maLen || 365}d MA`}`
       : 'Need 365+ daily candles';
   }
 
@@ -1254,7 +1266,7 @@ function renderUI(data) {
     }
     const puellSub = $('puellSub');
     if (puellSub) puellSub.textContent = puellMultiple.hasData
-      ? `Rev: $${(puellMultiple.todayRevenue / 1e6).toFixed(1)}M vs avg $${(puellMultiple.avgRevenue / 1e6).toFixed(1)}M`
+      ? `Rev: $${(puellMultiple.todayRevenue / 1e6).toFixed(1)}M vs avg $${(puellMultiple.avgRevenue / 1e6).toFixed(1)}M${puellMultiple.source === 'CoinMetrics' ? ' · on-chain' : ''}`
       : 'Need 365+ daily candles';
   }
 
@@ -1454,11 +1466,12 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
       fetchM2(), fetchFedBalance(), fetchDailyCandles(1500),
+      fetchOnChain(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1475,6 +1488,7 @@ async function refreshDashboard() {
     const fedData = fedRes.status === 'fulfilled' ? fedRes.value : null;
     const dailyCandles = dailyCandlesRes.status === 'fulfilled' ? dailyCandlesRes.value : [];
     const dailyPrices = dailyCandles.map(c => c.c);
+    const onchainData = onchainRes.status === 'fulfilled' ? onchainRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1494,9 +1508,40 @@ async function refreshDashboard() {
     const fearGreed = calcFearGreed(fearGreedData);
     const piCycle = calcPiCycle(dailyPrices.length >= 350 ? dailyPrices : prices);
     const divergence = calcDivergence(prices);
-    const nupl = calcNUPL(dailyPrices.length >= 365 ? dailyPrices : prices);
-    const mvrv = calcMVRVZScore(dailyPrices.length >= 365 ? dailyPrices : prices);
-    const puellMultiple = calcPuellMultiple(dailyCandles.length >= 365 ? dailyCandles : null);
+
+    // ===== ON-CHAIN METRICS: real data from CoinMetrics, fallback to proxy =====
+    let nupl, mvrv, puellMultiple;
+    if (onchainData && onchainData.success) {
+      const m = onchainData.metrics;
+      nupl = {
+        value: m.nupl.value * 100,
+        signal: m.nupl.signal,
+        realizedPrice: m.nupl.realizedPrice,
+        hasData: true,
+        label: m.nupl.label,
+        source: 'CoinMetrics'
+      };
+      mvrv = {
+        value: m.mvrvZScore.value,
+        signal: m.mvrvZScore.signal,
+        mvrv: m.mvrvZScore.mvrv,
+        hasData: true,
+        source: 'CoinMetrics'
+      };
+      puellMultiple = {
+        value: m.puellMultiple.value,
+        signal: m.puellMultiple.signal,
+        todayRevenue: m.puellMultiple.todayIssuance,
+        avgRevenue: m.puellMultiple.avgIssuance,
+        hasData: m.puellMultiple.value > 0,
+        source: 'CoinMetrics'
+      };
+    } else {
+      // Fallback to proxy calculations (4yr MA)
+      nupl = calcNUPL(dailyPrices.length >= 365 ? dailyPrices : prices);
+      mvrv = calcMVRVZScore(dailyPrices.length >= 365 ? dailyPrices : prices);
+      puellMultiple = calcPuellMultiple(dailyCandles.length >= 365 ? dailyCandles : null);
+    }
     const hashRibbons = calcHashRibbons(hr3mData);
     const usdtDominance = calcUSDTDominance(usdtData, globalData);
     const dxySignal = calcDXYSignal(dxyValue);
