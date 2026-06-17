@@ -936,12 +936,27 @@ function renderUI(data) {
   const phaseCard = phaseEl ? phaseEl.closest('.halving-card') : null;
   if (phaseCard) phaseCard.classList.add(halving.zoneClass);
 
-  // Timeline — position the marker and fill using CSS positions
+  // Timeline — segmented zones + marker
+  const totalWeeks = halving.totalWeeks;
+  const segEarly = $('htSegmentEarly');
+  const segProfit = $('htSegmentProfit');
+  const segDist = $('htSegmentDistribution');
+  const segDca = $('htSegmentDca');
+
+  if (segEarly) { segEarly.style.left = '0%'; segEarly.style.width = ((halving.profitStartWeek / totalWeeks) * 100) + '%'; }
+  if (segProfit) { segProfit.style.left = ((halving.profitStartWeek / totalWeeks) * 100) + '%'; segProfit.style.width = (((halving.profitEndWeek - halving.profitStartWeek) / totalWeeks) * 100) + '%'; }
+  if (segDist) { segDist.style.left = ((halving.profitEndWeek / totalWeeks) * 100) + '%'; segDist.style.width = (((halving.dcaStartWeek - halving.profitEndWeek) / totalWeeks) * 100) + '%'; }
+  if (segDca) { segDca.style.left = ((halving.dcaStartWeek / totalWeeks) * 100) + '%'; segDca.style.width = (((totalWeeks - halving.dcaStartWeek) / totalWeeks) * 100) + '%'; }
+
+  document.querySelectorAll('.ht-segment').forEach(s => s.classList.remove('active'));
+  const activeSegment = document.querySelector(`.ht-segment[data-zone="${halving.zoneClass}"]`);
+  if (activeSegment) activeSegment.classList.add('active');
+
   const posPct = halving.positionPct;
   const markerEl = $('htMarker');
   if (markerEl) markerEl.style.left = posPct + '%';
-  const fillEl = $('htFill');
-  if (fillEl) fillEl.style.width = (posPct - 2) + '%';
+  const markerBubble = $('htMarkerBubble');
+  if (markerBubble) markerBubble.textContent = 'W' + halving.weeksSince;
 
   // Hash Ribbons
   if (hashRibbons && hashRibbons.hasData) {

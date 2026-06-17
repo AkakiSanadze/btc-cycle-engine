@@ -391,11 +391,27 @@
         </div>
       </div>
       <div class="halving-timeline" id="halvingTimeline">
-        <div class="ht-zone ht-profit-start" style="left:19%"><span>W40 🟢 Profit Start</span></div>
-        <div class="ht-zone ht-profit-end" style="left:38%"><span>W80 🔴 Profit End</span></div>
-        <div class="ht-zone ht-dca-start" style="left:65%"><span>W135 🟡 DCA Start</span></div>
-        <div class="ht-marker" id="htMarker"></div>
-        <div class="ht-fill" id="htFill"></div>
+        <div class="ht-segment ht-segment-early" data-zone="zone-early" id="htSegmentEarly">
+          <span class="ht-segment-label" title="Early Cycle (0–40w)">Early</span>
+        </div>
+        <div class="ht-segment ht-segment-profit" data-zone="zone-profit" id="htSegmentProfit">
+          <span class="ht-segment-label" title="Profit Zone (40–80w)">Profit</span>
+        </div>
+        <div class="ht-segment ht-segment-distribution" data-zone="zone-distribution" id="htSegmentDistribution">
+          <span class="ht-segment-label" title="Distribution (80–135w)">Distribution</span>
+        </div>
+        <div class="ht-segment ht-segment-dca" data-zone="zone-dca" id="htSegmentDca">
+          <span class="ht-segment-label" title="DCA Accumulation (135–208w)">DCA</span>
+        </div>
+        <div class="ht-marker" id="htMarker">
+          <div class="ht-marker-bubble" id="htMarkerBubble">—</div>
+        </div>
+      </div>
+      <div class="halving-legend" id="halvingLegend">
+        <span class="hl-badge hl-early">Early 0–40w</span>
+        <span class="hl-badge hl-profit">Profit 40–80w</span>
+        <span class="hl-badge hl-distribution">Distribution 80–135w</span>
+        <span class="hl-badge hl-dca">DCA 135–208w</span>
       </div>
     </div>
 

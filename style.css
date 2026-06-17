@@ -1120,63 +1120,109 @@ body {
 /* Timeline with zone markers */
 .halving-timeline {
   position: relative;
-  height: 32px;
+  height: 48px;
   background: var(--bg-chart);
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--border-color);
-  margin-top: 4px;
+  margin-top: 10px;
   overflow: visible;
 }
 
-.ht-fill {
+.ht-segment {
   position: absolute;
-  top: 4px;
-  left: 4px;
-  height: 24px;
-  min-width: 8px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--accent), var(--accent-hover));
-  transition: width 0.5s;
-  z-index: 1;
+  top: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border-right: 1px solid var(--border-color);
+  box-sizing: border-box;
+  transition: filter 0.2s;
+}
+
+.ht-segment:last-of-type { border-right: none; }
+
+.ht-segment-label {
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: var(--text-primary);
+  text-shadow: 0 1px 2px var(--text-shadow-dark);
+  padding: 0 4px;
+  line-height: 1.1;
+}
+
+.ht-segment-early { background: var(--green-alpha-12); }
+.ht-segment-profit { background: var(--accent-alpha-12); }
+.ht-segment-distribution { background: var(--red-alpha-12); }
+.ht-segment-dca { background: var(--green-alpha-20); }
+
+.ht-segment.active {
+  filter: brightness(1.15);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
 }
 
 .ht-marker {
   position: absolute;
-  top: 1px;
+  top: -6px;
   width: 3px;
-  height: 30px;
+  height: calc(100% + 12px);
   background: var(--text-inverted);
   border-radius: 2px;
-  box-shadow: 0 0 8px var(--glow-white);
-  transition: left 0.5s;
-  z-index: 3;
+  box-shadow: 0 0 10px var(--glow-white);
+  transition: left 0.5s ease;
+  z-index: 5;
 }
 
-.ht-zone {
+.ht-marker-bubble {
   position: absolute;
-  top: 8px;
-  z-index: 2;
-  pointer-events: none;
-}
-
-.ht-zone span {
-  position: absolute;
-  top: -8px;
+  top: -30px;
   left: 50%;
   transform: translateX(-50%);
+  background: var(--accent);
+  color: #000;
+  padding: 3px 8px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 800;
   white-space: nowrap;
-  font-size: 8px;
-  font-weight: 700;
-  color: var(--text-muted);
-  text-shadow: 0 0 6px var(--text-shadow-dark);
+  box-shadow: 0 2px 8px var(--shadow-color);
 }
 
-.ht-profit-start { border-left: 2px dashed var(--green-alpha-40); height: 16px; }
-.ht-profit-start span { color: var(--green); font-size: 8px; }
-.ht-profit-end   { border-left: 2px dashed var(--red-alpha-40); height: 16px; }
-.ht-profit-end span   { color: var(--red); font-size: 8px; }
-.ht-dca-start    { border-left: 2px dashed var(--yellow-alpha-50); height: 16px; }
-.ht-dca-start span    { color: var(--yellow); font-size: 8px; }
+.ht-marker-bubble::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--accent);
+}
+
+.halving-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: center;
+}
+
+.hl-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.hl-badge.hl-early { border-color: var(--green-alpha-30); color: var(--green); }
+.hl-badge.hl-profit { border-color: var(--accent-alpha-30); color: var(--accent); }
+.hl-badge.hl-distribution { border-color: var(--red-alpha-30); color: var(--red); }
+.hl-badge.hl-dca { border-color: var(--green-alpha-40); color: var(--green); }
 
 /* Zone card highlights */
 .halving-card.zone-profit { border: 1px solid var(--green-alpha-30); }
@@ -1489,4 +1535,14 @@ body {
   .halving-grid { grid-template-columns: 1fr; }
   .weights-panel { grid-template-columns: 1fr; }
   .scrollable-content { padding: 10px 12px; }
+
+  .halving-timeline { height: 40px; }
+  .ht-segment-label { font-size: 8px; }
+  .ht-marker-bubble { font-size: 9px; padding: 2px 6px; }
+  .hl-badge { font-size: 9px; padding: 2px 6px; }
+}
+
+@media (max-width: 380px) {
+  .ht-segment-label { display: none; }
+  .halving-timeline { height: 32px; }
 }
