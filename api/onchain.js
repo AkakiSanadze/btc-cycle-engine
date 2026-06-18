@@ -57,12 +57,29 @@ module.exports = async (req, res) => {
       if (row.PriceUSD) priceSeries.push({ time: row.time.slice(0, 10), price: parseFloat(row.PriceUSD) });
     }
 
-    // Latest values
-    const latest = allData[allData.length - 1];
-    const mvrv = parseFloat(latest.CapMVRVCur);
-    const mktCap = parseFloat(latest.CapMrktCurUSD);
-    const supply = parseFloat(latest.SplyCur);
-    const price = parseFloat(latest.PriceUSD);
+    // Find the most recent record that has MVRV data
+    let latestMvrv = NaN, latestMktCap = NaN, latestSupply = NaN, latestPrice = NaN;
+    let latestTime = '';
+    for (let i = allData.length - 1; i >= 0; i--) {
+      const row = allData[i];
+      if (row.CapMVRVCur && row.CapMrktCurUSD && row.SplyCur) {
+        latestMvrv = parseFloat(row.CapMVRVCur);
+        latestMktCap = parseFloat(row.CapMrktCurUSD);
+        latestSupply = parseFloat(row.SplyCur);
+        latestPrice = row.PriceUSD ? parseFloat(row.PriceUSD) : NaN;
+        latestTime = row.time.slice(0, 10);
+        break;
+      }
+    }
+
+    if (isNaN(latestMvrv) || mvrvSeries.length < 30) {
+      throw new Error('Insufficient MVRV data from CoinMetrics');
+    }
+
+    const mvrv = latestMvrv;
+    const mktCap = latestMktCap;
+    const supply = latestSupply;
+    const price = latestPrice;
 
     // Realized Cap = MarketCap / MVRV
     const realizedCap = mktCap / mvrv;
@@ -105,7 +122,7 @@ module.exports = async (req, res) => {
     res.json({
       success: true,
       source: 'CoinMetrics Community API (real on-chain data)',
-      date: latest.time.slice(0, 10),
+      date: latestTime,
       records: allData.length,
       historyDays: mvrvVals.length,
       metrics: {

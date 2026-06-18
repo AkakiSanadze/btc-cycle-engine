@@ -1514,10 +1514,10 @@ async function refreshDashboard() {
     if (onchainData && onchainData.success) {
       const m = onchainData.metrics;
       nupl = {
-        value: m.nupl.value * 100,
+        value: m.nupl.value != null ? m.nupl.value * 100 : null,
         signal: m.nupl.signal,
         realizedPrice: m.nupl.realizedPrice,
-        hasData: true,
+        hasData: m.nupl.value != null && isFinite(m.nupl.value),
         label: m.nupl.label,
         source: 'CoinMetrics'
       };
@@ -1525,7 +1525,7 @@ async function refreshDashboard() {
         value: m.mvrvZScore.value,
         signal: m.mvrvZScore.signal,
         mvrv: m.mvrvZScore.mvrv,
-        hasData: true,
+        hasData: m.mvrvZScore.value != null && isFinite(m.mvrvZScore.value),
         source: 'CoinMetrics'
       };
       puellMultiple = {
