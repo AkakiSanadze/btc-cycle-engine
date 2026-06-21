@@ -34,10 +34,11 @@ const HALVINGS = [
 ];
 const HALVING_INTERVAL_DAYS = 1461;
  const DEFAULT_WEIGHTS = {
-  taGroup: 24,  // group: EFV + Harmonic + Confluence (was 14+12+12=38, now 24 — correlation-reduced)
-  boiling: 16, momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
-  onchainCycle: 20,  // group: NUPL + MVRV + Puell
-  difficulty: 6, txCount: 8, twitter: 4,
+  taGroup: 16,  // optimized: was 24 → reduced (TA noisier than expected)
+  boiling: 18, momentum: 18, uvov: 6,  // momentum up, uvov down
+  halving: 22,  // optimized: was 18 → increased (4yr cycle most reliable)
+  fearGreed: 4, rsi: 4,  // both reduced (noisy)
+  onchainCycle: 20, difficulty: 6, txCount: 8, twitter: 4,
 };
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
 let priceChart = null, autoRefreshTimer = null;
