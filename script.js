@@ -32,7 +32,7 @@ const HALVING_INTERVAL_DAYS = 1461;
  const DEFAULT_WEIGHTS = {
   efv: 14, harmonic: 12, boiling: 16, confluence: 12,
   momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
-  nupl: 10, mvrv: 10,
+  onchainCycle: 20,  // group: NUPL + MVRV + Puell (was 3×10=30, now 20 — correlation-reduced)
   difficulty: 6, txCount: 8, twitter: 4,
 };
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
@@ -515,103 +515,176 @@ function getWeights() {
 function saveWeights(w) { localStorage.setItem('btc_weights', JSON.stringify(w)); }
 function resetWeights() { localStorage.removeItem('btc_weights'); return { ...DEFAULT_WEIGHTS }; }
 
-// ===== COMPOSITE RECOMMENDATION (weighted) =====
+// ===== COMPOSITE RECOMMENDATION (weighted + strength-graded + correlation-grouped) =====
 function calcRecommendation(indicators, weights) {
   const w = weights || getWeights();
   let totalScore = 0, maxPossible = 0;
 
-  const add = (name, signal, weight) => {
+  // Strength-based add: contribution = weight × strength × direction
+  // strength: 0 (weak signal) to 1 (strong signal), default 1
+  const add = (name, signal, weight, strength = 1) => {
+    const s = clamp(strength, 0, 1);
     maxPossible += weight;
-    if (signal === 'bullish') totalScore += weight;
-    else if (signal === 'bearish') totalScore -= weight;
-    return { name, signal, weight, contribution: signal === 'bullish' ? weight : signal === 'bearish' ? -weight : 0 };
+    if (signal === 'bullish') totalScore += weight * s;
+    else if (signal === 'bearish') totalScore -= weight * s;
+    return { name, signal, weight, contribution: signal === 'bullish' ? weight * s : signal === 'bearish' ? -(weight * s) : 0, strength: s };
   };
 
+  // Group add for correlated indicators: democratic vote + averaged strength
+  // Prevents double-counting when N correlated indicators all say the same thing
+  const addGroup = (name, members, groupWeight) => {
+    maxPossible += groupWeight;
+    const active = members.filter(m => m.signal !== 'neutral' && m.strength > 0);
+    if (active.length === 0) {
+      return { name, signal: 'neutral', weight: groupWeight, contribution: 0, members };
+    }
+    const bullCount = active.filter(m => m.signal === 'bullish').length;
+    const bearCount = active.filter(m => m.signal === 'bearish').length;
+    const avgStrength = active.reduce((s, m) => s + m.strength, 0) / active.length;
+    let groupSignal = 'neutral';
+    if (bullCount > bearCount) groupSignal = 'bullish';
+    else if (bearCount > bullCount) groupSignal = 'bearish';
+    const contribution = groupSignal === 'bullish' ? groupWeight * avgStrength : groupSignal === 'bearish' ? -(groupWeight * avgStrength) : 0;
+    totalScore += contribution;
+    return { name, signal: groupSignal, weight: groupWeight, contribution, members, avgStrength };
+  };
+
+  // Helper: strength from 0-100 value where 50 = neutral (farther from 50 = stronger)
+  const sFromVal = (v, mid = 50) => clamp(Math.abs(v - mid) / mid, 0, 1);
+
   const factors = [];
-  factors.push(add('① Adaptive EFV', indicators.efv.signal, w.efv));
-  factors.push(add('② Harmonic', indicators.harmonic.signal, w.harmonic));
-  factors.push(add('③ Boiling Point', indicators.boiling.signal, w.boiling));
-  factors.push(add('④ Confluence', indicators.confluence.signal, w.confluence));
-  factors.push(add('⑤ Momentum', indicators.momentum.signal, w.momentum));
+
+  // === TA indicators (strength-graded) ===
+  factors.push(add('① Adaptive EFV', indicators.efv.signal, w.efv, sFromVal(indicators.efv.value)));
+  factors.push(add('② Harmonic', indicators.harmonic.signal, w.harmonic, sFromVal(indicators.harmonic.value)));
+  factors.push(add('③ Boiling Point', indicators.boiling.signal, w.boiling, sFromVal(indicators.boiling.value)));
+  factors.push(add('④ Confluence', indicators.confluence.signal, w.confluence, sFromVal(indicators.confluence.value)));
+  factors.push(add('⑤ Momentum', indicators.momentum.signal, w.momentum, sFromVal(indicators.momentum.value)));
+
+  // UV-OV (strength from raw deviation)
   if (indicators.uvov.raw != null) {
-    if (indicators.uvov.raw < -50) factors.push(add('⑥ UV-OV', 'bullish', w.uvov));
-    else if (indicators.uvov.raw > 50) factors.push(add('⑥ UV-OV', 'bearish', w.uvov));
+    const uvStr = clamp(Math.abs(indicators.uvov.raw) / 100, 0, 1);
+    if (indicators.uvov.raw < -50) factors.push(add('⑥ UV-OV', 'bullish', w.uvov, uvStr));
+    else if (indicators.uvov.raw > 50) factors.push(add('⑥ UV-OV', 'bearish', w.uvov, uvStr));
     else factors.push(add('⑥ UV-OV', 'neutral', w.uvov));
   } else factors.push(add('⑥ UV-OV', 'neutral', w.uvov));
-  factors.push(add('⑦ Halving', indicators.halving.signal, w.halving));
-  factors.push(add('⑧ Fear & Greed', indicators.fearGreed.signal, w.fearGreed));
+
+  // Halving (zone-based, steady signal)
+  factors.push(add('⑦ Halving', indicators.halving.signal, w.halving, 0.8));
+
+  // Fear & Greed (strength from distance to 50)
+  factors.push(add('⑧ Fear & Greed', indicators.fearGreed.signal, w.fearGreed, sFromVal(indicators.fearGreed.value)));
+
+  // RSI (strength from extremity)
   if (indicators.rsi != null) {
-    if (indicators.rsi < 35) factors.push(add('RSI', 'bullish', w.rsi));
-    else if (indicators.rsi > 65) factors.push(add('RSI', 'bearish', w.rsi));
+    const rsiStr = sFromVal(indicators.rsi);
+    if (indicators.rsi < 35) factors.push(add('RSI', 'bullish', w.rsi, rsiStr));
+    else if (indicators.rsi > 65) factors.push(add('RSI', 'bearish', w.rsi, rsiStr));
     else factors.push(add('RSI', 'neutral', w.rsi));
   }
-  // Pi Cycle override (strong signal)
+
+  // Pi Cycle override (strong signal, strength from distance)
   if (indicators.piCycle.above) {
-    totalScore -= 30; factors.push({ name: '⚠ PI CYCLE TOP', signal: 'bearish', weight: 30, contribution: -30, urgent: true });
+    const str = clamp(Math.abs(indicators.piCycle.distFromMultiplier) / 10, 0.5, 1);
+    totalScore -= 30 * str; factors.push({ name: '⚠ PI CYCLE TOP', signal: 'bearish', weight: 30, contribution: -(30 * str), urgent: true, strength: str });
     maxPossible += 30;
   } else if (indicators.piCycle.ratio < 0.7) {
-    totalScore += 20; factors.push({ name: 'Pi Cycle Accumulation', signal: 'bullish', weight: 20, contribution: 20 });
+    totalScore += 20; factors.push({ name: 'Pi Cycle Accumulation', signal: 'bullish', weight: 20, contribution: 20, strength: 1 });
     maxPossible += 20;
-  } else factors.push(add('Pi Cycle', indicators.piCycle.signal, 10));
-  // Divergence
+  } else factors.push(add('Pi Cycle', indicators.piCycle.signal, 10, sFromVal(indicators.piCycle.value)));
+
+  // Divergence (binary, strong override)
   if (indicators.divergence.bullish) {
-    totalScore += 20; factors.push({ name: '⚡ Bullish Divergence', signal: 'bullish', weight: 20, contribution: 20, urgent: true });
+    totalScore += 20; factors.push({ name: '⚡ Bullish Divergence', signal: 'bullish', weight: 20, contribution: 20, urgent: true, strength: 1 });
     maxPossible += 20;
   } else if (indicators.divergence.bearish) {
-    totalScore -= 20; factors.push({ name: '⚡ Bearish Divergence', signal: 'bearish', weight: 20, contribution: -20, urgent: true });
+    totalScore -= 20; factors.push({ name: '⚡ Bearish Divergence', signal: 'bearish', weight: 20, contribution: -20, urgent: true, strength: 1 });
     maxPossible += 20;
   }
-  // NUPL (cycle position)
+
+  // === On-Chain Cycle Group (NUPL + MVRV + Puell) — correlation-reduced ===
+  // These 3 indicators all measure cycle position and are highly correlated.
+  // Grouping prevents triple-counting: single weight, democratic vote, averaged strength.
+  const onchainMembers = [];
   if (indicators.nupl && indicators.nupl.hasData) {
-    factors.push(add('⑨ NUPL', indicators.nupl.signal, w.nupl || 10));
+    const nVal = indicators.nupl.value; // 0-100 scale
+    let str = 0;
+    if (nVal < 0) str = clamp(Math.abs(nVal) / 50, 0, 1);
+    else if (nVal > 45) str = clamp((nVal - 45) / 25, 0, 1);
+    onchainMembers.push({ name: 'NUPL', signal: indicators.nupl.signal, strength: str });
   }
-  // MVRV Z-Score (cycle position)
   if (indicators.mvrv && indicators.mvrv.hasData) {
-    factors.push(add('⑩ MVRV Z', indicators.mvrv.signal, w.mvrv || 10));
+    const z = indicators.mvrv.value; // z-score
+    let str = 0;
+    if (z < 0) str = clamp(Math.abs(z) / 5, 0, 1);
+    else if (z > 5) str = clamp((z - 5) / 5, 0, 1);
+    onchainMembers.push({ name: 'MVRV Z', signal: indicators.mvrv.signal, strength: str });
   }
-  // Puell Multiple (miner revenue vs 365d avg — cycle top/bottom signal)
   if (indicators.puellMultiple && indicators.puellMultiple.hasData) {
-    factors.push(add('⑪ Puell Multiple', indicators.puellMultiple.signal, 10));
+    const p = indicators.puellMultiple.value;
+    let str = 0;
+    if (p < 0.5) str = clamp((0.5 - p) / 0.5, 0, 1);
+    else if (p > 4) str = clamp((p - 4) / 4, 0, 1);
+    onchainMembers.push({ name: 'Puell', signal: indicators.puellMultiple.signal, strength: str });
   }
-  // Hash Ribbons (miner capitulation — strong cycle bottom signal)
+  if (onchainMembers.length > 0) {
+    factors.push(addGroup('⑨ On-Chain Cycle', onchainMembers, w.onchainCycle || 20));
+  }
+
+  // Hash Ribbons (binary miner capitulation — keep override logic)
   if (indicators.hashRibbons && indicators.hashRibbons.hasData) {
     const hrWeight = 14;
     if (indicators.hashRibbons.justRecovered) {
-      totalScore += hrWeight; factors.push({ name: '⛏ Hash Ribbons BUY', signal: 'bullish', weight: hrWeight, contribution: hrWeight, urgent: true });
+      totalScore += hrWeight; factors.push({ name: '⛏ Hash Ribbons BUY', signal: 'bullish', weight: hrWeight, contribution: hrWeight, urgent: true, strength: 1 });
       maxPossible += hrWeight;
     } else if (indicators.hashRibbons.recovering) {
-      totalScore += hrWeight * 0.5; factors.push({ name: '⛏ Hash Ribbons Recovering', signal: 'bullish', weight: hrWeight, contribution: hrWeight * 0.5 });
+      totalScore += hrWeight * 0.5; factors.push({ name: '⛏ Hash Ribbons Recovering', signal: 'bullish', weight: hrWeight, contribution: hrWeight * 0.5, strength: 0.5 });
       maxPossible += hrWeight;
     } else if (indicators.hashRibbons.capitulationStarted) {
-      totalScore -= hrWeight; factors.push({ name: '⛏ Hash Ribbons Capitulation', signal: 'bearish', weight: hrWeight, contribution: -hrWeight, urgent: true });
+      totalScore -= hrWeight; factors.push({ name: '⛏ Hash Ribbons Capitulation', signal: 'bearish', weight: hrWeight, contribution: -hrWeight, urgent: true, strength: 1 });
       maxPossible += hrWeight;
     } else {
-      factors.push(add('⛏ Hash Ribbons', indicators.hashRibbons.signal, hrWeight));
+      factors.push(add('⛏ Hash Ribbons', indicators.hashRibbons.signal, hrWeight, 0.7));
     }
   }
-  // M2 Money Supply (macro liquidity)
+
+  // M2 Money Supply (strength from magnitude of YoY change)
   if (indicators.m2Signal) {
-    factors.push(add('📊 M2 Money Supply', indicators.m2Signal.signal, 10));
+    let str = 0;
+    if (indicators.m2Signal.yoyChange > 5) str = clamp((indicators.m2Signal.yoyChange - 5) / 10, 0, 1);
+    else if (indicators.m2Signal.yoyChange < 0) str = clamp(Math.abs(indicators.m2Signal.yoyChange) / 5, 0, 1);
+    factors.push(add('📊 M2 Money Supply', indicators.m2Signal.signal, 10, str));
   }
-  // Fed Balance Sheet (QE/QT)
+
+  // Fed Balance Sheet (strength from magnitude of monthly change)
   if (indicators.fedSignal) {
-    factors.push(add('🏦 Fed Balance', indicators.fedSignal.signal, 10));
+    const str = clamp(Math.abs(indicators.fedSignal.monthlyChange) / 2, 0, 1);
+    factors.push(add('🏦 Fed Balance', indicators.fedSignal.signal, 10, str));
   }
-  // Difficulty Adjustment (miner confidence — lagging on-chain)
+
+  // Difficulty Adjustment (strength from magnitude)
   if (indicators.difficultyData) {
     const adj = indicators.difficultyData.adjustment;
-    if (adj > 2) factors.push(add('⑫ Difficulty Adj', 'bullish', w.difficulty || 6));
-    else if (adj < -5) factors.push(add('⑫ Difficulty Adj', 'bearish', w.difficulty || 6));
-    else if (adj < -1) factors.push(add('⑫ Difficulty Adj', 'bearish', (w.difficulty || 6) * 0.5));
+    const str = clamp(Math.abs(adj) / 10, 0, 1);
+    if (adj > 2) factors.push(add('⑫ Difficulty Adj', 'bullish', w.difficulty || 6, str));
+    else if (adj < -5) factors.push(add('⑫ Difficulty Adj', 'bearish', w.difficulty || 6, str));
+    else if (adj < -1) factors.push(add('⑫ Difficulty Adj', 'bearish', (w.difficulty || 6) * 0.5, str * 0.5));
     else factors.push(add('⑫ Difficulty Adj', 'neutral', w.difficulty || 6));
   }
-  // Transaction Count (network usage — coincident on-chain)
+
+  // Transaction Count (strength from ratio deviation)
   if (indicators.txCount && indicators.txCount.hasData) {
-    factors.push(add('⑬ Tx Count', indicators.txCount.signal, w.txCount || 8));
+    const ratio = indicators.txCount.avg30d > 0 ? indicators.txCount.value / indicators.txCount.avg30d : 1;
+    const str = clamp(Math.abs(ratio - 1) / 0.5, 0, 1);
+    factors.push(add('⑬ Tx Count', indicators.txCount.signal, w.txCount || 8, str));
   }
-  // Twitter Engagement (social sentiment — noisy, low weight)
+
+  // Twitter Engagement (strength from engagement magnitude)
   if (indicators.twitterData) {
-    factors.push(add('⑭ Twitter Eng.', indicators.twitterData.signal, w.twitter || 4));
+    let str = 0;
+    if (indicators.twitterData.avgEngagement > 100) str = clamp(indicators.twitterData.avgEngagement / 500, 0, 1);
+    else if (indicators.twitterData.avgEngagement < 20) str = clamp((20 - indicators.twitterData.avgEngagement) / 20, 0, 1);
+    factors.push(add('⑭ Twitter Eng.', indicators.twitterData.signal, w.twitter || 4, str));
   }
 
   const norm = ((totalScore + maxPossible) / (maxPossible * 2)) * 100;
@@ -1510,7 +1583,8 @@ function renderWeightsPanel() {
     { key: 'boiling', label: 'Boiling' }, { key: 'confluence', label: 'Confluence' },
     { key: 'momentum', label: 'Momentum' }, { key: 'uvov', label: 'UV-OV' },
     { key: 'halving', label: 'Halving' }, { key: 'fearGreed', label: 'F&G' },
-    { key: 'rsi', label: 'RSI' }, { key: 'nupl', label: 'NUPL' }, { key: 'mvrv', label: 'MVRV' },
+    { key: 'rsi', label: 'RSI' },
+    { key: 'onchainCycle', label: 'On-Chain Cycle' },
     { key: 'difficulty', label: 'Difficulty' }, { key: 'txCount', label: 'Tx Count' }, { key: 'twitter', label: 'Twitter' },
   ];
   for (const item of items) {
