@@ -33,6 +33,7 @@ const HALVING_INTERVAL_DAYS = 1461;
   efv: 14, harmonic: 12, boiling: 16, confluence: 12,
   momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
   nupl: 10, mvrv: 10,
+  difficulty: 6, txCount: 8, twitter: 4,
 };
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
 let priceChart = null, autoRefreshTimer = null;
@@ -595,6 +596,22 @@ function calcRecommendation(indicators, weights) {
   // Fed Balance Sheet (QE/QT)
   if (indicators.fedSignal) {
     factors.push(add('🏦 Fed Balance', indicators.fedSignal.signal, 10));
+  }
+  // Difficulty Adjustment (miner confidence — lagging on-chain)
+  if (indicators.difficultyData) {
+    const adj = indicators.difficultyData.adjustment;
+    if (adj > 2) factors.push(add('⑫ Difficulty Adj', 'bullish', w.difficulty || 6));
+    else if (adj < -5) factors.push(add('⑫ Difficulty Adj', 'bearish', w.difficulty || 6));
+    else if (adj < -1) factors.push(add('⑫ Difficulty Adj', 'bearish', (w.difficulty || 6) * 0.5));
+    else factors.push(add('⑫ Difficulty Adj', 'neutral', w.difficulty || 6));
+  }
+  // Transaction Count (network usage — coincident on-chain)
+  if (indicators.txCount && indicators.txCount.hasData) {
+    factors.push(add('⑬ Tx Count', indicators.txCount.signal, w.txCount || 8));
+  }
+  // Twitter Engagement (social sentiment — noisy, low weight)
+  if (indicators.twitterData) {
+    factors.push(add('⑭ Twitter Eng.', indicators.twitterData.signal, w.twitter || 4));
   }
 
   const norm = ((totalScore + maxPossible) / (maxPossible * 2)) * 100;
@@ -1494,6 +1511,7 @@ function renderWeightsPanel() {
     { key: 'momentum', label: 'Momentum' }, { key: 'uvov', label: 'UV-OV' },
     { key: 'halving', label: 'Halving' }, { key: 'fearGreed', label: 'F&G' },
     { key: 'rsi', label: 'RSI' }, { key: 'nupl', label: 'NUPL' }, { key: 'mvrv', label: 'MVRV' },
+    { key: 'difficulty', label: 'Difficulty' }, { key: 'txCount', label: 'Tx Count' }, { key: 'twitter', label: 'Twitter' },
   ];
   for (const item of items) {
     const val = w[item.key] ?? DEFAULT_WEIGHTS[item.key] ?? 10;
@@ -1657,7 +1675,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal, difficultyData, txCount, twitterData };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
