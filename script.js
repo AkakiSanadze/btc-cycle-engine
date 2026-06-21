@@ -14,6 +14,10 @@ const API = {
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
   DIFFICULTY: 'https://mempool.space/api/v1/mining/hashrate/3m',
   TWITTER: 'https://api.coinpaprika.com/v1/coins/btc-bitcoin/twitter',
+  FUNDING_RATE: 'https://fapi.binance.com/fapi/v1/premiumIndex?symbol=BTCUSDT',
+  OPEN_INTEREST: 'https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT',
+  LS_RATIO: 'https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=BTCUSDT&period=1h&limit=1',
+  TAKER_BS: 'https://fapi.binance.com/futures/data/takerlongshortRatio?symbol=BTCUSDT&period=1h&limit=1',
 };
 
 function binanceIntervalForDays(days) {
@@ -30,9 +34,9 @@ const HALVINGS = [
 ];
 const HALVING_INTERVAL_DAYS = 1461;
  const DEFAULT_WEIGHTS = {
-  efv: 14, harmonic: 12, boiling: 16, confluence: 12,
-  momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
-  onchainCycle: 20,  // group: NUPL + MVRV + Puell (was 3×10=30, now 20 — correlation-reduced)
+  taGroup: 24,  // group: EFV + Harmonic + Confluence (was 14+12+12=38, now 24 — correlation-reduced)
+  boiling: 16, momentum: 10, uvov: 12, halving: 18, fearGreed: 8, rsi: 6,
+  onchainCycle: 20,  // group: NUPL + MVRV + Puell
   difficulty: 6, txCount: 8, twitter: 4,
 };
 const TF_OPTIONS = ['7', '30', '90', '180', '365'];
@@ -555,10 +559,15 @@ function calcRecommendation(indicators, weights) {
   const factors = [];
 
   // === TA indicators (strength-graded) ===
-  factors.push(add('① Adaptive EFV', indicators.efv.signal, w.efv, sFromVal(indicators.efv.value)));
-  factors.push(add('② Harmonic', indicators.harmonic.signal, w.harmonic, sFromVal(indicators.harmonic.value)));
+  // Group correlated TA indicators (EFV + Harmonic + Confluence) to prevent RSI double-counting
+  const taMembers = [
+    { name: 'EFV', signal: indicators.efv.signal, strength: sFromVal(indicators.efv.value) },
+    { name: 'Harmonic', signal: indicators.harmonic.signal, strength: sFromVal(indicators.harmonic.value) },
+    { name: 'Confluence', signal: indicators.confluence.signal, strength: sFromVal(indicators.confluence.value) },
+  ];
+  factors.push(addGroup('① TA Confluence', taMembers, w.taGroup || 24));
+  // Boiling Point and Momentum are independent — keep separate
   factors.push(add('③ Boiling Point', indicators.boiling.signal, w.boiling, sFromVal(indicators.boiling.value)));
-  factors.push(add('④ Confluence', indicators.confluence.signal, w.confluence, sFromVal(indicators.confluence.value)));
   factors.push(add('⑤ Momentum', indicators.momentum.signal, w.momentum, sFromVal(indicators.momentum.value)));
 
   // UV-OV (strength from raw deviation)
@@ -687,10 +696,22 @@ function calcRecommendation(indicators, weights) {
     factors.push(add('⑭ Twitter Eng.', indicators.twitterData.signal, w.twitter || 4, str));
   }
 
+  // === Futures Market Data (Binance) — top/bottom detection ===
+  if (indicators.futuresData) {
+    const fd = indicators.futuresData;
+    // Funding rate: extreme positive = overheated longs (bearish), negative = squeeze potential (bullish)
+    factors.push(add('⑮ Funding Rate', fd.frSignal, 10, fd.frStrength));
+    // Long/Short ratio: extreme longs = top-heavy (bearish), extreme shorts = squeeze (bullish)
+    factors.push(add('⑯ L/S Ratio', fd.lsSignal, 8, fd.lsStrength));
+    // Taker buy/sell: aggressive market buying/selling
+    factors.push(add('⑰ Taker B/S', fd.takerSignal, 8, fd.takerStrength));
+  }
+
   const norm = ((totalScore + maxPossible) / (maxPossible * 2)) * 100;
   let action;
-  if (norm >= 60) action = 'BUY';
-  else if (norm >= 45) action = 'HOLD';
+  // Symmetric thresholds: 50 = pure neutral, ±8 = action zones
+  if (norm >= 58) action = 'BUY';
+  else if (norm > 42) action = 'HOLD';
   else action = 'SELL';
 
   return { action, score: round(norm), factors, totalScore, maxPossible };
@@ -904,7 +925,6 @@ async function fetchTwitterEngagement() {
     if (!r.ok) return null;
     const tweets = await r.json();
     if (!Array.isArray(tweets) || tweets.length === 0) return null;
-    // Calculate engagement metrics
     let totalLikes = 0, totalRetweets = 0, recentTweets = 0;
     const now = Date.now();
     const dayAgo = now - 24 * 60 * 60 * 1000;
@@ -916,9 +936,45 @@ async function fetchTwitterEngagement() {
     }
     const totalEngagement = totalLikes + totalRetweets;
     const avgEngagement = tweets.length > 0 ? totalEngagement / tweets.length : 0;
-    // Signal: high engagement = bullish (community active), low = bearish
     const signal = avgEngagement > 100 ? 'bullish' : avgEngagement < 20 ? 'bearish' : 'neutral';
     return { totalEngagement, avgEngagement, recentTweets, tweetCount: tweets.length, signal };
+  }
+  catch { return null; }
+}
+async function fetchFuturesData() {
+  try {
+    const [fundRes, oiRes, lsRes, takerRes] = await Promise.all([
+      fetch(API.FUNDING_RATE), fetch(API.OPEN_INTEREST),
+      fetch(API.LS_RATIO), fetch(API.TAKER_BS),
+    ]);
+    const funding = fundRes.ok ? await fundRes.json() : null;
+    const oi = oiRes.ok ? await oiRes.json() : null;
+    const ls = lsRes.ok ? await lsRes.json() : null;
+    const taker = takerRes.ok ? await takerRes.json() : null;
+    if (!funding) return null;
+
+    // Funding rate: positive = longs paying shorts = bullish bias (but extreme = overheated)
+    const fr = parseFloat(funding.lastFundingRate) || 0;
+    let frSignal = 'neutral', frStrength = 0;
+    if (fr > 0.0003) { frSignal = 'bearish'; frStrength = clamp(fr / 0.001, 0, 1); } // overheated longs
+    else if (fr < -0.0001) { frSignal = 'bullish'; frStrength = clamp(Math.abs(fr) / 0.001, 0, 1); } // shorts paying = potential squeeze
+
+    // Long/Short ratio: >1.8 = too many longs (bearish), <0.8 = too many shorts (bullish)
+    const lsRatio = ls && ls[0] ? parseFloat(ls[0].longShortRatio) || 1 : 1;
+    let lsSignal = 'neutral', lsStrength = 0;
+    if (lsRatio > 1.8) { lsSignal = 'bearish'; lsStrength = clamp((lsRatio - 1.8) / 1.0, 0, 1); }
+    else if (lsRatio < 0.8) { lsSignal = 'bullish'; lsStrength = clamp((0.8 - lsRatio) / 0.5, 0, 1); }
+
+    // Taker buy/sell ratio: >1.1 = aggressive buying, <0.9 = aggressive selling
+    const takerRatio = taker && taker[0] ? parseFloat(taker[0].buySellRatio) || 1 : 1;
+    let takerSignal = 'neutral', takerStrength = 0;
+    if (takerRatio > 1.1) { takerSignal = 'bullish'; takerStrength = clamp((takerRatio - 1.1) / 0.4, 0, 1); }
+    else if (takerRatio < 0.9) { takerSignal = 'bearish'; takerStrength = clamp((0.9 - takerRatio) / 0.4, 0, 1); }
+
+    // Open interest (in BTC) — for display, not signal directly
+    const openInterest = oi ? parseFloat(oi.openInterest) || 0 : 0;
+
+    return { fundingRate: fr, frSignal, frStrength, lsRatio, lsSignal, lsStrength, takerRatio, takerSignal, takerStrength, openInterest };
   }
   catch { return null; }
 }
@@ -1081,7 +1137,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, difficultyData, txCount, twitterData } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, difficultyData, txCount, twitterData, futuresData } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -1142,6 +1198,38 @@ function renderUI(data) {
     $('twitterValue').textContent = '—';
     const twSub = $('twitterSub');
     if (twSub) twSub.textContent = 'unavailable';
+  }
+
+  // Futures data (funding rate, L/S ratio, taker B/S)
+  if (futuresData) {
+    const frEl = $('fundingValue');
+    if (frEl) {
+      frEl.textContent = (futuresData.fundingRate * 100).toFixed(4) + '%';
+      frEl.style.color = futuresData.frSignal === 'bearish' ? '#ef4444' : futuresData.frSignal === 'bullish' ? '#22c55e' : '#f59e0b';
+    }
+    const frSub = $('fundingSub');
+    if (frSub) frSub.textContent = futuresData.frSignal === 'bearish' ? 'overheated longs' : futuresData.frSignal === 'bullish' ? 'short squeeze risk' : 'balanced';
+
+    const lsEl = $('lsRatioValue');
+    if (lsEl) {
+      lsEl.textContent = futuresData.lsRatio.toFixed(2);
+      lsEl.style.color = futuresData.lsSignal === 'bearish' ? '#ef4444' : futuresData.lsSignal === 'bullish' ? '#22c55e' : '#f59e0b';
+    }
+    const lsSub = $('lsRatioSub');
+    if (lsSub) lsSub.textContent = futuresData.lsSignal === 'bearish' ? 'too many longs' : futuresData.lsSignal === 'bullish' ? 'too many shorts' : 'balanced';
+
+    const takerEl = $('takerValue');
+    if (takerEl) {
+      takerEl.textContent = futuresData.takerRatio.toFixed(3);
+      takerEl.style.color = futuresData.takerSignal === 'bullish' ? '#22c55e' : futuresData.takerSignal === 'bearish' ? '#ef4444' : '#f59e0b';
+    }
+    const takerSub = $('takerSub');
+    if (takerSub) takerSub.textContent = futuresData.takerSignal === 'bullish' ? 'buyers dominant' : futuresData.takerSignal === 'bearish' ? 'sellers dominant' : 'balanced';
+
+    const oiEl = $('openInterestValue');
+    if (oiEl) {
+      oiEl.textContent = (futuresData.openInterest / 1000).toFixed(1) + 'K BTC';
+    }
   }
 
   // Fear & Greed
@@ -1579,11 +1667,10 @@ function renderWeightsPanel() {
   if (!container) return;
   container.innerHTML = '';
   const items = [
-    { key: 'efv', label: 'EFV' }, { key: 'harmonic', label: 'Harmonic' },
-    { key: 'boiling', label: 'Boiling' }, { key: 'confluence', label: 'Confluence' },
-    { key: 'momentum', label: 'Momentum' }, { key: 'uvov', label: 'UV-OV' },
-    { key: 'halving', label: 'Halving' }, { key: 'fearGreed', label: 'F&G' },
-    { key: 'rsi', label: 'RSI' },
+    { key: 'taGroup', label: 'TA Group' },
+    { key: 'boiling', label: 'Boiling' }, { key: 'momentum', label: 'Momentum' },
+    { key: 'uvov', label: 'UV-OV' }, { key: 'halving', label: 'Halving' },
+    { key: 'fearGreed', label: 'F&G' }, { key: 'rsi', label: 'RSI' },
     { key: 'onchainCycle', label: 'On-Chain Cycle' },
     { key: 'difficulty', label: 'Difficulty' }, { key: 'txCount', label: 'Tx Count' }, { key: 'twitter', label: 'Twitter' },
   ];
@@ -1643,7 +1730,7 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes, difficultyRes, twitterRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes, difficultyRes, twitterRes, futuresRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
@@ -1651,6 +1738,7 @@ async function refreshDashboard() {
       fetchOnChain(),
       fetchDifficultyAdjustment(),
       fetchTwitterEngagement(),
+      fetchFuturesData(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1670,6 +1758,7 @@ async function refreshDashboard() {
     const onchainData = onchainRes.status === 'fulfilled' ? onchainRes.value : null;
     const difficultyData = difficultyRes.status === 'fulfilled' ? difficultyRes.value : null;
     const twitterData = twitterRes.status === 'fulfilled' ? twitterRes.value : null;
+    const futuresData = futuresRes.status === 'fulfilled' ? futuresRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1749,7 +1838,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal, difficultyData, txCount, twitterData };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal, difficultyData, txCount, twitterData, futuresData };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
@@ -1761,7 +1850,7 @@ async function refreshDashboard() {
       nupl, mvrv, puellMultiple, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
       hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal,
-      difficultyData, txCount, twitterData,
+      difficultyData, txCount, twitterData, futuresData,
     });
 
     renderPatterns(patterns);
