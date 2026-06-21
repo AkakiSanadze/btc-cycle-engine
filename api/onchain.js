@@ -12,7 +12,7 @@ module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
 
   const BASE = 'https://community-api.coinmetrics.io/v4/timeseries/asset-metrics';
-  const METRICS = 'CapMVRVCur,CapMrktCurUSD,SplyCur,PriceUSD,IssTotUSD';
+  const METRICS = 'CapMVRVCur,CapMrktCurUSD,SplyCur,PriceUSD,IssTotUSD,TxTfrCnt';
   const TODAY = new Date().toISOString().slice(0, 10);
   // Go back ~3 years for good Z-Score baseline
   const START = new Date(Date.now() - 365 * 3 * 86400000).toISOString().slice(0, 10);
@@ -50,11 +50,13 @@ module.exports = async (req, res) => {
     const mvrvSeries = [];
     const issuanceSeries = [];
     const priceSeries = [];
+    const txSeries = [];
 
     for (const row of allData) {
       if (row.CapMVRVCur) mvrvSeries.push({ time: row.time.slice(0, 10), mvrv: parseFloat(row.CapMVRVCur) });
       if (row.IssTotUSD) issuanceSeries.push({ time: row.time.slice(0, 10), iss: parseFloat(row.IssTotUSD) });
       if (row.PriceUSD) priceSeries.push({ time: row.time.slice(0, 10), price: parseFloat(row.PriceUSD) });
+      if (row.TxTfrCnt) txSeries.push({ time: row.time.slice(0, 10), tx: parseFloat(row.TxTfrCnt) });
     }
 
     // Find the most recent record that has MVRV data
@@ -106,6 +108,21 @@ module.exports = async (req, res) => {
       puell = avgIssuance > 0 ? todayIssuance / avgIssuance : 0;
     }
 
+    // Transaction Count: latest value + 30d average for comparison
+    let txCount = 0;
+    let txAvg30d = 0;
+    let txSignal = 'neutral';
+    if (txSeries.length > 0) {
+      txCount = txSeries[txSeries.length - 1].tx;
+      if (txSeries.length >= 30) {
+        const last30 = txSeries.slice(-30).map(t => t.tx);
+        txAvg30d = last30.reduce((a, b) => a + b, 0) / 30;
+        // Signal: if current > 1.2x avg = high activity (bullish), < 0.8x = low (bearish)
+        const ratio = txAvg30d > 0 ? txCount / txAvg30d : 1;
+        txSignal = ratio > 1.2 ? 'bullish' : ratio < 0.8 ? 'bearish' : 'neutral';
+      }
+    }
+
     // NUPL label
     const nuplLabel = nupl > 0.5 ? 'Euphoria' : nupl > 0.25 ? 'Belief' : nupl > 0 ? 'Hope' : 'Capitulation';
 
@@ -130,6 +147,7 @@ module.exports = async (req, res) => {
         nupl: { value: nupl, signal: nuplSignal, label: nuplLabel, realizedPrice },
         mvrvZScore: { value: zScore, signal: zSignal, mvrv, mean, std },
         puellMultiple: { value: puell, signal: puellSignal, todayIssuance, avgIssuance },
+        txCount: { value: txCount, signal: txSignal, avg30d: txAvg30d },
       },
       price,
       marketCap: mktCap,

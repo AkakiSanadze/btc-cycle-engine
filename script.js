@@ -12,6 +12,8 @@ const API = {
   MEMPOOL: 'https://mempool.space/api/mempool',
   CHAIN_STATS: 'https://api.blockchain.info/stats',
   FEAR_GREED: 'https://api.alternative.me/fng/?limit=10',
+  DIFFICULTY: 'https://mempool.space/api/v1/mining/hashrate/3m',
+  TWITTER: 'https://api.coinpaprika.com/v1/coins/btc-bitcoin/twitter',
 };
 
 function binanceIntervalForDays(days) {
@@ -791,6 +793,45 @@ async function fetchMempoolSafe() {
   try { const r = await fetch(API.MEMPOOL); return r.ok ? await r.json() : { count: null }; }
   catch { return { count: null }; }
 }
+async function fetchDifficultyAdjustment() {
+  try {
+    const r = await fetch(API.DIFFICULTY);
+    if (!r.ok) return null;
+    const d = await r.json();
+    const diffArr = d.difficulty || [];
+    if (diffArr.length === 0) return null;
+    const latest = diffArr[diffArr.length - 1];
+    const adjustment = latest.adjustment || 0;
+    // Signal: positive adjustment = bullish (miners confident), negative = bearish
+    const signal = adjustment > 0 ? 'bullish' : adjustment < -1 ? 'bearish' : 'neutral';
+    return { adjustment, signal, height: latest.height, time: latest.time };
+  }
+  catch { return null; }
+}
+async function fetchTwitterEngagement() {
+  try {
+    const r = await fetch(API.TWITTER);
+    if (!r.ok) return null;
+    const tweets = await r.json();
+    if (!Array.isArray(tweets) || tweets.length === 0) return null;
+    // Calculate engagement metrics
+    let totalLikes = 0, totalRetweets = 0, recentTweets = 0;
+    const now = Date.now();
+    const dayAgo = now - 24 * 60 * 60 * 1000;
+    for (const t of tweets) {
+      totalLikes += t.like_count || 0;
+      totalRetweets += t.retweet_count || 0;
+      const tweetTime = new Date(t.date).getTime();
+      if (tweetTime > dayAgo) recentTweets++;
+    }
+    const totalEngagement = totalLikes + totalRetweets;
+    const avgEngagement = tweets.length > 0 ? totalEngagement / tweets.length : 0;
+    // Signal: high engagement = bullish (community active), low = bearish
+    const signal = avgEngagement > 100 ? 'bullish' : avgEngagement < 20 ? 'bearish' : 'neutral';
+    return { totalEngagement, avgEngagement, recentTweets, tweetCount: tweets.length, signal };
+  }
+  catch { return null; }
+}
 async function fetchChainStats() {
   try {
     const r = await fetch(API.CHAIN_STATS);
@@ -950,7 +991,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, difficultyData, txCount, twitterData } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -968,6 +1009,50 @@ function renderUI(data) {
   $('mempoolValue').textContent = mempoolCount ? mempoolCount.toLocaleString() : '—';
   const mempoolSub = $('mempoolSub');
   if (mempoolSub) mempoolSub.textContent = mempoolCount != null ? 'pending txs' : 'unavailable';
+
+  // Difficulty Adjustment
+  if (difficultyData) {
+    const adj = difficultyData.adjustment;
+    const adjStr = (adj >= 0 ? '+' : '') + adj.toFixed(2) + '%';
+    $('difficultyValue').textContent = adjStr;
+    $('difficultyValue').style.color = adj > 0 ? '#22c55e' : adj < -1 ? '#ef4444' : '#f59e0b';
+    const diffSub = $('difficultySub');
+    if (diffSub) diffSub.textContent = adj > 0 ? 'miners confident' : adj < -1 ? 'miners stressed' : 'stable';
+  } else {
+    $('difficultyValue').textContent = '—';
+    const diffSub = $('difficultySub');
+    if (diffSub) diffSub.textContent = 'unavailable';
+  }
+
+  // Transaction Count
+  if (txCount && txCount.hasData) {
+    const txVal = txCount.value;
+    const txStr = txVal >= 1e6 ? (txVal / 1e6).toFixed(2) + 'M' : txVal >= 1e3 ? (txVal / 1e3).toFixed(1) + 'K' : txVal.toFixed(0);
+    $('txCountValue').textContent = txStr;
+    const txSub = $('txCountSub');
+    if (txSub) {
+      const avgStr = txCount.avg30d >= 1e6 ? (txCount.avg30d / 1e6).toFixed(2) + 'M' : (txCount.avg30d / 1e3).toFixed(1) + 'K';
+      txSub.textContent = `30d avg: ${avgStr} · on-chain`;
+    }
+    $('txCountValue').style.color = txCount.signal === 'bullish' ? '#22c55e' : txCount.signal === 'bearish' ? '#ef4444' : '#f59e0b';
+  } else {
+    $('txCountValue').textContent = '—';
+    const txSub = $('txCountSub');
+    if (txSub) txSub.textContent = 'unavailable';
+  }
+
+  // Twitter Engagement
+  if (twitterData) {
+    const avgEng = twitterData.avgEngagement;
+    $('twitterValue').textContent = avgEng >= 1000 ? (avgEng / 1000).toFixed(1) + 'K' : avgEng.toFixed(0);
+    const twSub = $('twitterSub');
+    if (twSub) twSub.textContent = `${twitterData.recentTweets} tweets/24h · ${twitterData.tweetCount} total`;
+    $('twitterValue').style.color = twitterData.signal === 'bullish' ? '#22c55e' : twitterData.signal === 'bearish' ? '#ef4444' : '#f59e0b';
+  } else {
+    $('twitterValue').textContent = '—';
+    const twSub = $('twitterSub');
+    if (twSub) twSub.textContent = 'unavailable';
+  }
 
   // Fear & Greed
   if (fearGreed) {
@@ -1466,12 +1551,14 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes, difficultyRes, twitterRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
       fetchM2(), fetchFedBalance(), fetchDailyCandles(1500),
       fetchOnChain(),
+      fetchDifficultyAdjustment(),
+      fetchTwitterEngagement(),
     ]);
 
     const priceData = priceRes.status === 'fulfilled' ? priceRes.value : { price: null, change24h: 0 };
@@ -1489,6 +1576,8 @@ async function refreshDashboard() {
     const dailyCandles = dailyCandlesRes.status === 'fulfilled' ? dailyCandlesRes.value : [];
     const dailyPrices = dailyCandles.map(c => c.c);
     const onchainData = onchainRes.status === 'fulfilled' ? onchainRes.value : null;
+    const difficultyData = difficultyRes.status === 'fulfilled' ? difficultyRes.value : null;
+    const twitterData = twitterRes.status === 'fulfilled' ? twitterRes.value : null;
 
     if (!priceData.price || !chartData.prices.length) {
       throw new Error('No price data');
@@ -1510,7 +1599,7 @@ async function refreshDashboard() {
     const divergence = calcDivergence(prices);
 
     // ===== ON-CHAIN METRICS: real data from CoinMetrics, fallback to proxy =====
-    let nupl, mvrv, puellMultiple;
+    let nupl, mvrv, puellMultiple, txCount;
     if (onchainData && onchainData.success) {
       const m = onchainData.metrics;
       nupl = {
@@ -1536,11 +1625,19 @@ async function refreshDashboard() {
         hasData: m.puellMultiple.value > 0,
         source: 'CoinMetrics'
       };
+      txCount = {
+        value: m.txCount.value,
+        signal: m.txCount.signal,
+        avg30d: m.txCount.avg30d,
+        hasData: m.txCount.value > 0,
+        source: 'CoinMetrics'
+      };
     } else {
       // Fallback to proxy calculations (4yr MA)
       nupl = calcNUPL(dailyPrices.length >= 365 ? dailyPrices : prices);
       mvrv = calcMVRVZScore(dailyPrices.length >= 365 ? dailyPrices : prices);
       puellMultiple = calcPuellMultiple(dailyCandles.length >= 365 ? dailyCandles : null);
+      txCount = { value: 0, signal: 'neutral', avg30d: 0, hasData: false };
     }
     const hashRibbons = calcHashRibbons(hr3mData);
     const usdtDominance = calcUSDTDominance(usdtData, globalData);
@@ -1572,6 +1669,7 @@ async function refreshDashboard() {
       nupl, mvrv, puellMultiple, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
       hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal,
+      difficultyData, txCount, twitterData,
     });
 
     renderPatterns(patterns);
