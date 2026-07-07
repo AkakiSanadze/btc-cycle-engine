@@ -672,6 +672,33 @@ function calcRecommendation(indicators, weights) {
     factors.push(add('🏦 Fed Balance', indicators.fedSignal.signal, 10, str));
   }
 
+  // 10Y Real Yield (FRED DFII10) — leading macro indicator
+  // Strength from 30d change magnitude (1pp = max strength) + 90d trend confirmation
+  if (indicators.realYieldSignal) {
+    const ry = indicators.realYieldSignal;
+    const str30 = clamp(Math.abs(ry.change30d) / 1, 0, 1);
+    const str90 = clamp(Math.abs(ry.change90d) / 1.5, 0, 1);
+    // Use the larger of the two as composite strength
+    const str = Math.max(str30, str90 * 0.7);
+    factors.push(add('📈 10Y Real Yield', ry.signal, 12, str));
+  }
+
+  // Delta Cap (MktCap − RealizedCap) — CoinMetrics proxy
+  // Negative = bottom signal (2018, 2022 both crossed negative)
+  // >50% of mkt cap = overheated
+  if (indicators.onchainData && indicators.onchainData.success) {
+    const mktCap = indicators.onchainData.marketCap;
+    const realizedCap = indicators.onchainData.metrics?.mvrv?.realizedCap;
+    if (mktCap > 0 && realizedCap > 0) {
+      const deltaRatio = ((mktCap - realizedCap) / mktCap) * 100;
+      let signal = 'neutral';
+      let str = 0;
+      if (deltaRatio < 0) { signal = 'bullish'; str = clamp(Math.abs(deltaRatio) / 20, 0, 1); }
+      else if (deltaRatio > 50) { signal = 'bearish'; str = clamp((deltaRatio - 50) / 30, 0, 1); }
+      if (signal !== 'neutral') factors.push(add('Δ Delta Cap', signal, 10, str));
+    }
+  }
+
   // Difficulty Adjustment (strength from magnitude)
   if (indicators.difficultyData) {
     const adj = indicators.difficultyData.adjustment;
@@ -1089,6 +1116,43 @@ function calcFedBalanceSignal(fedData) {
   return { value: latest, monthlyChange, signal };
 }
 
+// ===== 10Y REAL YIELD (FRED DFII10) — leading macro indicator =====
+// Real Yield = nominal 10Y Treasury - 10Y inflation expectations (TIPS spread).
+// Rising Real Yield = capital flows OUT of risk assets (BTC) — bearish.
+// Falling Real Yield = liquidity tailwind for BTC — bullish.
+// Leading indicator (M2 is lagging). Source: FRED via existing proxy.
+async function fetchRealYield() {
+  try {
+    const r = await fetch(API.FRED('DFII10'));
+    if (!r.ok) return null;
+    const d = await r.json();
+    return (d.observations || [])
+      .filter(o => o.value !== '.')
+      .map(o => ({ date: o.date, value: parseFloat(o.value) }));
+  } catch { return null; }
+}
+
+function calcRealYieldSignal(ryData) {
+  if (!ryData || ryData.length < 30) return null;
+  const latest = ryData[0].value;
+  // 30-day change (leading signal)
+  const thirtyAgo = ryData[29]?.value ?? ryData[ryData.length - 1].value;
+  const change30d = thirtyAgo ? latest - thirtyAgo : 0;
+  // 90-day change (trend)
+  const ninetyAgo = ryData[89]?.value ?? ryData[ryData.length - 1].value;
+  const change90d = ninetyAgo ? latest - ninetyAgo : 0;
+
+  // Signal thresholds: each 50bp rise in 30d = bearish, each 50bp drop = bullish
+  let signal = 'neutral';
+  if (change30d > 0.4) signal = 'bearish';
+  else if (change30d < -0.3) signal = 'bullish';
+  // Trend override: persistent uptrend (90d) reinforces bearish
+  if (change90d > 0.6 && signal !== 'bearish') signal = 'bearish';
+  else if (change90d < -0.6 && signal !== 'bullish') signal = 'bullish';
+
+  return { value: latest, change30d, change90d, signal };
+}
+
 
 // ===== HISTORY =====
 function saveHistory(entry) {
@@ -1138,7 +1202,7 @@ function notifySignalChange(newAction, score) {
 
 // ===== UI UPDATE =====
 function renderUI(data) {
-  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, difficultyData, txCount, twitterData, futuresData } = data;
+  const { price, change24h, rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec, hashNum, mempoolCount, lastUpdated, nupl, mvrv, puellMultiple, chainStats, globalData, hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, realYieldSignal, onchainData, difficultyData, txCount, twitterData, futuresData } = data;
 
   $('priceValue').textContent = fmtPrice(price);
   const ce = $('priceChange');
@@ -1436,6 +1500,23 @@ function renderUI(data) {
       const fedSub = $('fedSub');
       if (fedSub) fedSub.textContent = '4wk Δ: ' + (fedSignal.monthlyChange >= 0 ? '+' : '') + fedSignal.monthlyChange.toFixed(2) + '%';
     }
+
+    // 10Y Real Yield (FRED DFII10) — leading macro indicator
+    if (realYieldSignal) {
+      const ryEl = $('realYieldValue');
+      if (ryEl) {
+        ryEl.textContent = realYieldSignal.value.toFixed(2) + '%';
+        ryEl.className = 'onchain-value ' + realYieldSignal.signal;
+      }
+      const rySub = $('realYieldSub');
+      if (rySub) {
+        const c30 = realYieldSignal.change30d;
+        const c90 = realYieldSignal.change90d;
+        const arrow30 = c30 >= 0 ? '↑' : '↓';
+        const arrow90 = c90 >= 0 ? '↑' : '↓';
+        rySub.textContent = `30d ${arrow30}${Math.abs(c30).toFixed(2)}pp · 90d ${arrow90}${Math.abs(c90).toFixed(2)}pp`;
+      }
+    }
   } else {
     const feesEl = $('feesValue');
     if (feesEl) feesEl.textContent = '—';
@@ -1509,6 +1590,44 @@ function renderUI(data) {
     if (mvrvSub) mvrvSub.textContent = mvrv.hasData
       ? `Ratio: ${mvrv.mvrv ? mvrv.mvrv.toFixed(2) + 'x' : '—'}${mvrv.source === 'CoinMetrics' ? ' · on-chain' : ` · ${mvrv.maLen || 365}d MA`}`
       : 'Need 365+ daily candles';
+  }
+
+  // Delta Cap = Market Cap − Realized Cap (from CoinMetrics proxy)
+  // Negative Delta Cap = macro bottom signal (2018, 2022 bottoms both crossed negative)
+  // Very high Delta Cap (>50% of MktCap) = overheated top
+  let deltaCapSignal = null;
+  if (nupl && nupl.hasData && onchainData && onchainData.success && onchainData.marketCap) {
+    const mktCap = onchainData.marketCap;
+    const realizedCap = onchainData.metrics.mvrv.realizedCap;
+    if (realizedCap > 0) {
+      const deltaCap = mktCap - realizedCap;
+      const deltaRatio = (deltaCap / mktCap) * 100;
+      let signal = 'neutral';
+      if (deltaRatio < 0) signal = 'bullish';
+      else if (deltaRatio > 50) signal = 'bearish';
+      deltaCapSignal = { signal, deltaRatio };
+      const dcEl = $('deltaCapValue');
+      if (dcEl) {
+        const billions = deltaCap / 1e9;
+        dcEl.textContent = (deltaCap >= 0 ? '+' : '') + '$' + Math.abs(billions).toFixed(1) + 'B';
+        dcEl.className = 'onchain-value ' + signal;
+        dcEl.title = `Mkt Cap: $${(mktCap/1e9).toFixed(1)}B − Realized: $${(realizedCap/1e9).toFixed(1)}B`;
+      }
+      const dcSub = $('deltaCapSub');
+      if (dcSub) dcSub.textContent = `${deltaRatio >= 0 ? '+' : ''}${deltaRatio.toFixed(1)}% of mkt cap${signal === 'bullish' ? ' · bottom zone' : signal === 'bearish' ? ' · overheated' : ''}`;
+      const dcFill = $('deltaCapFill');
+      if (dcFill) {
+        const w = clamp((deltaRatio + 30) / 100 * 100, 0, 100);
+        dcFill.style.width = w + '%';
+        dcFill.style.background = signal === 'bullish' ? getCssVar('--green') : signal === 'bearish' ? getCssVar('--red') : getCssVar('--orange');
+      }
+    }
+  }
+  if (!deltaCapSignal) {
+    const dcEl = $('deltaCapValue');
+    if (dcEl) dcEl.textContent = '—';
+    const dcSub = $('deltaCapSub');
+    if (dcSub) dcSub.textContent = 'unavailable';
   }
 
   // Puell Multiple
@@ -1731,11 +1850,11 @@ async function refreshDashboard() {
   btn.disabled = true; btn.innerHTML = '<span class="refresh-icon" style="display:inline-block;animation:spin 0.5s linear infinite">⟳</span>';
 
   try {
-    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, dailyCandlesRes, onchainRes, difficultyRes, twitterRes, futuresRes] = await Promise.allSettled([
+    const [priceRes, chartRes, globalRes, fearGreedRes, hashText, mempoolRes, chainRes, hr3mRes, usdtRes, dxyRes, m2Res, fedRes, realYieldRes, dailyCandlesRes, onchainRes, difficultyRes, twitterRes, futuresRes] = await Promise.allSettled([
       fetchBTCPrice(), fetchBTCChart(currentTimeframe), fetchGlobal(),
       fetchFearGreed(), fetchHashRateSafe(), fetchMempoolSafe(), fetchChainStats(),
       fetchHashRate3M(), fetchUSDTData(), fetchDXY(),
-      fetchM2(), fetchFedBalance(), fetchDailyCandles(1500),
+      fetchM2(), fetchFedBalance(), fetchRealYield(), fetchDailyCandles(1500),
       fetchOnChain(),
       fetchDifficultyAdjustment(),
       fetchTwitterEngagement(),
@@ -1754,6 +1873,7 @@ async function refreshDashboard() {
     const dxyValue = dxyRes.status === 'fulfilled' ? dxyRes.value : null;
     const m2Data = m2Res.status === 'fulfilled' ? m2Res.value : null;
     const fedData = fedRes.status === 'fulfilled' ? fedRes.value : null;
+    const realYieldData = realYieldRes.status === 'fulfilled' ? realYieldRes.value : null;
     const dailyCandles = dailyCandlesRes.status === 'fulfilled' ? dailyCandlesRes.value : [];
     const dailyPrices = dailyCandles.map(c => c.c);
     const onchainData = onchainRes.status === 'fulfilled' ? onchainRes.value : null;
@@ -1826,6 +1946,7 @@ async function refreshDashboard() {
     const dxySignal = calcDXYSignal(dxyValue);
     const m2Signal = calcM2Signal(m2Data);
     const fedSignal = calcFedBalanceSignal(fedData);
+    const realYieldSignal = calcRealYieldSignal(realYieldData);
 
     let patterns = [], ohlcData = null, srLevels = [];
     try {
@@ -1839,7 +1960,7 @@ async function refreshDashboard() {
       }
     } catch (e) { /* OHLC/pattern detection non-critical */ }
 
-    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal, difficultyData, txCount, twitterData, futuresData };
+    const indicators = { efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rsi, nupl, mvrv, puellMultiple, hashRibbons, m2Signal, fedSignal, realYieldSignal, onchainData, difficultyData, txCount, twitterData, futuresData };
     const rec = calcRecommendation(indicators, weights);
 
     const now = new Date();
@@ -1850,7 +1971,7 @@ async function refreshDashboard() {
       rsi, efv, harmonic, boiling, confluence, momentum, uvov, halving, fearGreed, piCycle, divergence, rec,
       nupl, mvrv, puellMultiple, chainStats, globalData,
       hashNum, mempoolCount, lastUpdated,
-      hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal,
+      hashRibbons, usdtDominance, dxySignal, m2Signal, fedSignal, realYieldSignal, onchainData,
       difficultyData, txCount, twitterData, futuresData,
     });
 
