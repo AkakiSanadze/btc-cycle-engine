@@ -503,8 +503,9 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
+  margin-bottom: 26px;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .cycle-position-header h2 {
