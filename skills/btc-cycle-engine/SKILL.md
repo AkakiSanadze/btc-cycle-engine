@@ -69,6 +69,11 @@ Default category weights:
 - `<= 40`: `BEARISH`
 - Strictly **separate** from the 4-Year Cycle Risk score — short-term sentiment/leverage/RSI timing only.
 
+## Daily Cron Report
+- Cron job `BTC Cycle Engine Daily` (id 83843b249d6e) runs daily 11:40 +04, delivers to Telegram, no-agent.
+- Script: `/home/akaki/.hermes/scripts/btc-cycle-daily.py` (cron venv python, stdlib only). Fetches `view=summary&fresh=1`, renders Georgian report: verdict+tactical with 24h deltas, categories, key metrics, 30-day ASCII sparklines, auto signal thresholds (risk ≥65/≤20, F&G ≤10/≥80, verdict change, Hash Ribbons change, tactical 60/40 crosses), one-line auto summary.
+- History: `~/.hermes/scripts/data/btc-cycle-history.json` (90 days max, same-day replace). Old `btc-cycle-last.json` is auto-migrated on first run.
+
 ## Rules
 
 1. **Always distinguish** the macro **4-Year Cycle Verdict** (`verdict.action`, `verdict.cycleRisk/100`) from **Tactical Entry Timing** (`tactical.label`, `tactical.score/100`).
