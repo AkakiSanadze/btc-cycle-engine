@@ -34,9 +34,30 @@ Short-term signals (Fear & Greed Index, Binance Perpetual Funding Rate, Long/Sho
 - **Frontend**: Pure HTML/CSS/JS — zero runtime dependencies, zero build step, Dark/Light/System theme support, XSS-safe DOM rendering.
 - **Vercel Configuration (`vercel.json`)**: Strict security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`) and serverless timeouts.
 - **Serverless APIs (Vercel)**:
+  - `/api/state` — Unified **Agent API** returning the exact same Cycle Risk (0–100), Verdict, 4 categories, all 16-feed indicators, Tactical Timing, and Feed Health (`?view=summary`, `?format=markdown`, `?section=onchain`, `?weights=35,30,20,15`, `?fresh=1`).
   - `/api/onchain` — CoinMetrics Community API (`CapMVRVCur`, `CapMrktCurUSD`, `SplyCur`, `IssTotUSD`, `TxTfrCnt`)
   - `/api/fred` — FRED Macro Proxy (`M2SL`, `WALCL`, `DFII10`), origin-restricted CORS, requires `FRED_API_KEY` env var.
 - **Direct Public APIs**: Binance Spot & Futures, Mempool.space (`6m` hashrate & mempool), CoinPaprika, Alternative.me, Open ER-API, Blockchain.info, TradingView Weekly Widget.
+
+## Agent Access (API, CLI, `llms.txt`, Hermes Skill)
+
+AI agents get the exact same computed verdict and indicator breakdown as the web UI via a single shared scoring engine (`script.js` + `lib/engine.js`):
+
+- **Discovery**: [`llms.txt`](./llms.txt) (served at `/llms.txt`) and [`AGENTS.md`](./AGENTS.md)
+- **Hermes / Agent Skill**: [`skills/btc-cycle-engine/SKILL.md`](./skills/btc-cycle-engine/SKILL.md)
+- **Agent API**:
+  ```bash
+  curl -s "https://btc-cycle-engine.vercel.app/api/state?view=summary"
+  curl -s "https://btc-cycle-engine.vercel.app/api/state?format=markdown&view=summary"
+  curl -s "https://btc-cycle-engine.vercel.app/api/state?section=onchain&weights=40,30,15,15"
+  ```
+- **Local CLI** (Node >= 20, zero dependencies, auto-loads `.env.local`):
+  ```bash
+  npm run cli -- --summary
+  npm run cli -- --json --summary
+  npm run cli -- --remote --json
+  npm run cli -- --section models
+  ```
 
 ## Development, Testing & CI
 

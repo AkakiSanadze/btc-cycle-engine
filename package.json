@@ -3,8 +3,12 @@
   "version": "1.0.0",
   "private": true,
   "description": "BTC 4-Year Cycle Dashboard — Cycle Risk Engine & Tactical Entry Timing",
+  "bin": {
+    "btc-cycle": "./bin/btc-cycle.js"
+  },
   "scripts": {
-    "lint": "node --check api/fred.js && node --check api/onchain.js && node --check script.js && node --check tests/dashboard.test.js",
+    "cli": "node bin/btc-cycle.js",
+    "lint": "node --check api/fred.js && node --check api/onchain.js && node --check api/state.js && node --check lib/engine.js && node --check bin/btc-cycle.js && node --check script.js && node --check tests/dashboard.test.js && node --check tests/agent.test.js",
     "test": "node --test tests/*.test.js"
   },
   "engines": {

@@ -1,0 +1,47 @@
+# BTC 4-Year Cycle Engine
+
+> Unified Bitcoin 4-year cycle risk & valuation engine combining on-chain valuation, long-term cycle price models, halving/mining dynamics, and macro liquidity into a single 0–100 Cycle Risk verdict — plus a separate short-term Tactical Entry Timing score.
+
+Live web dashboard: https://btc-cycle-engine.vercel.app
+Source & agent instructions: `AGENTS.md`
+
+## Agent API (Recommended for LLMs & Bots)
+
+- [Full Cycle State (JSON)](https://btc-cycle-engine.vercel.app/api/state): Complete structured JSON snapshot — BTC price, 0–100 Cycle Risk, Verdict, 4 weighted categories, all 16-feed indicators, separate Tactical Timing, and Feed Health.
+- [Compact Summary (JSON)](https://btc-cycle-engine.vercel.app/api/state?view=summary): Token-efficient JSON with verdict, category scores, key metrics, tactical timing, and feed health.
+- [Markdown Briefing](https://btc-cycle-engine.vercel.app/api/state?format=markdown): Ready-to-read Markdown report (`format=markdown&view=summary` for a short briefing).
+- [Section Slice](https://btc-cycle-engine.vercel.app/api/state?section=onchain): Filter to one section: `verdict`, `onchain`, `models`, `halving`, `macro`, `tactical`, or `health`.
+- [Custom Weights](https://btc-cycle-engine.vercel.app/api/state?weights=35,30,20,15): Override category weights (`onchain,cycleModels,halvingMining,macro`, each `0–50`; defaults `35,30,20,15`). Or pass `?onchain=40&models=30&halving=15&macro=15`.
+- [Force Fresh](https://btc-cycle-engine.vercel.app/api/state?fresh=1): Bypass edge cache (`Cache-Control: no-store`; default is `s-maxage=60, stale-while-revalidate=300`).
+
+## Scoring Model
+
+### 4-Year Cycle Verdict (`verdict.cycleRisk`, 0–100)
+- `0–20`: **STRONG BUY** — Generational Accumulation Zone
+- `20–40`: **ACCUMULATE** — DCA Value Zone
+- `40–65`: **HOLD** — Mid-Cycle · Stay Positioned
+- `65–80`: **SCALE OUT** — Take Profit Gradually
+- `80–100`: **STRONG SELL** — Cycle Top Danger Zone
+
+### 4 Weighted Categories (Defaults)
+1. **On-Chain Valuation (`35%`)**: Canonical MVRV Z-Score, NUPL, Puell Multiple, true David Puell Delta Cap (`Realized Cap − Average Cap`, `Price / Delta Price`) via CoinMetrics Community API (with 4-year MA proxy fallback).
+2. **Cycle Price Models (`30%`)**: 200-Week MA & Multiple, Pi Cycle Top/Bottom (`111D` vs `350D × 2`), 2-Year MA Multiplier (`2Y` vs `2Y × 5`), Mayer Multiple (`Price / 200D SMA`), BTC Power Law Corridor, ATH Drawdown.
+3. **Halving & Mining (`20%`)**: 4-Year Halving Cycle (`0–45w` Early, `45–85w` Profit, `85–140w` Bear/Distribution, `140–208w` DCA Accumulation), Hash Ribbons (`30D` vs `60D` hashrate SMA), Difficulty Adjustment.
+4. **Macro Liquidity (`15%`)**: 10Y Real Yield (`DFII10`), US M2 YoY (`M2SL`), Fed Balance Sheet 4-Week Δ (`WALCL`), US Dollar Index (`DXY`).
+
+### Separate Tactical Entry Timing (`tactical.score`, 0–100)
+Short-term signals (Fear & Greed Index, Binance Perp Funding / Long-Short / Taker Buy-Sell / OI, Daily & Weekly RSI + Divergence, BTC & USDT Dominance, Mempool) produce an independent `BULLISH` (`>=60`), `NEUTRAL` (`41–59`), or `BEARISH` (`<=40`) timing badge. It NEVER alters `verdict.cycleRisk`.
+
+## Supporting Endpoints
+
+- [Canonical On-Chain Metrics](https://btc-cycle-engine.vercel.app/api/onchain): Raw CoinMetrics-derived MVRV, NUPL, MVRV Z-Score, Puell Multiple, Delta Cap, and Transaction Count.
+- [FRED Macro Proxy](https://btc-cycle-engine.vercel.app/api/fred?series=M2SL): Origin-restricted browser proxy for `M2SL`, `WALCL`, `DFII10` (agents should use `/api/state` instead).
+
+## Local CLI
+
+```bash
+node bin/btc-cycle.js --summary          # Human/LLM markdown briefing
+node bin/btc-cycle.js --json --summary   # Compact JSON
+node bin/btc-cycle.js --remote --json    # Query deployed /api/state
+node bin/btc-cycle.js --section onchain  # Single section JSON
+```

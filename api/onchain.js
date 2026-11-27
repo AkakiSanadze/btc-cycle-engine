@@ -138,6 +138,36 @@ function computeOnChainMetrics(rawRows) {
   };
 }
 
+async function fetchOnChainMetrics(options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const timeoutMs = options.timeoutMs || UPSTREAM_TIMEOUT_MS;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const allData = [];
+  let nextToken = null;
+  let pages = 0;
+
+  while (pages < MAX_PAGES) {
+    let url = `${BASE_URL}?assets=btc&metrics=${METRICS}&frequency=1d&start_time=${START_DATE}&end_time=${today}&page_size=10000`;
+    if (nextToken) {
+      url += `&next_page_token=${encodeURIComponent(nextToken)}`;
+    }
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+    const r = await fetchImpl(url, { signal });
+    if (!r.ok) throw new Error(`CoinMetrics API ${r.status}`);
+    const d = await r.json();
+    const rows = d.data || [];
+    allData.push(...rows);
+    nextToken = d.next_page_token;
+    pages++;
+    if (!nextToken) break;
+  }
+
+  return computeOnChainMetrics(allData);
+}
+
 /**
  * /api/onchain — Real Bitcoin on-chain metrics from CoinMetrics Community API (FREE, no key).
  */
@@ -158,32 +188,8 @@ async function handler(req, res) {
     return res.status(200).end();
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-
   try {
-    const allData = [];
-    let nextToken = null;
-    let pages = 0;
-
-    while (pages < MAX_PAGES) {
-      let url = `${BASE_URL}?assets=btc&metrics=${METRICS}&frequency=1d&start_time=${START_DATE}&end_time=${today}&page_size=10000`;
-      if (nextToken) {
-        url += `&next_page_token=${encodeURIComponent(nextToken)}`;
-      }
-      const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-        ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-        : undefined;
-      const r = await fetch(url, { signal });
-      if (!r.ok) throw new Error(`CoinMetrics API ${r.status}`);
-      const d = await r.json();
-      const rows = d.data || [];
-      allData.push(...rows);
-      nextToken = d.next_page_token;
-      pages++;
-      if (!nextToken) break;
-    }
-
-    const payload = computeOnChainMetrics(allData);
+    const payload = await fetchOnChainMetrics();
     res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
     return res.status(200).json(payload);
   } catch (err) {
@@ -194,4 +200,5 @@ async function handler(req, res) {
 }
 
 handler.computeOnChainMetrics = computeOnChainMetrics;
+handler.fetchOnChainMetrics = fetchOnChainMetrics;
 module.exports = handler;
