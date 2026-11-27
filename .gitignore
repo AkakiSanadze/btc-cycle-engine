@@ -4,3 +4,4 @@ __MACOSX/
 *.log
 .vercel/
 .vercel
+.env*
