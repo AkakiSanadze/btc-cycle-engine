@@ -143,14 +143,19 @@ function computeOnChainMetrics(rawRows) {
  */
 async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
 
   if (req.method === 'OPTIONS') {
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(200).end();
   }
-  if (req.method && req.method !== 'GET') {
+  if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(405).json({ success: false, error: 'Method not allowed' });
+  }
+  if (req.method === 'HEAD') {
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
+    return res.status(200).end();
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -179,9 +184,11 @@ async function handler(req, res) {
     }
 
     const payload = computeOnChainMetrics(allData);
+    res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=7200');
     return res.status(200).json(payload);
   } catch (err) {
     const status = err?.name === 'TimeoutError' ? 504 : 500;
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(status).json({ success: false, error: err.message });
   }
 }

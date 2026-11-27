@@ -96,6 +96,9 @@ test('Hash Ribbons & Difficulty handle realistic series and short series', () =>
   assert.equal(res.hasData, true);
   assert.equal(res.isCapitulating, true);
   assert.ok(res.capitulationZones.length >= 1);
+  // Normalized over valid SMA60 window (indices 60..119)
+  assert.ok(res.capitulationZones[0].pctStart >= 0 && res.capitulationZones[0].pctStart <= 100);
+  assert.equal(res.capitulationZones[0].pctEnd, 100);
 
   const diff = s.calcDifficultyFromSeries([{ adjustment: 2.5 }]);
   assert.equal(diff.hasData, true);
@@ -137,19 +140,28 @@ test('computeFeedHealth accurately counts live, fallback, and failed feeds', () 
   assert.equal(h.allHealthy, false);
 });
 
-test('api/fred handler validates method, series, and missing FRED_API_KEY', async () => {
+test('api/fred handler validates CORS origin, HEAD, method, series, Cache-Control, and missing FRED_API_KEY', async () => {
+  assert.equal(fredHandler.isAllowedOrigin('https://btc-cycle-engine.vercel.app'), true);
+  assert.equal(fredHandler.isAllowedOrigin('http://localhost:3000'), true);
+  assert.equal(fredHandler.isAllowedOrigin('https://evil.example.com'), false);
+
   const optRes = mockRes();
-  await fredHandler({ method: 'OPTIONS' }, optRes);
+  await fredHandler({ method: 'OPTIONS', headers: { origin: 'https://btc-cycle-engine.vercel.app' } }, optRes);
   assert.equal(optRes.statusCode, 200);
   assert.equal(optRes.ended, true);
+  assert.equal(optRes.headers['Access-Control-Allow-Origin'], 'https://btc-cycle-engine.vercel.app');
+  assert.equal(optRes.headers['Cache-Control'], 'no-store');
 
-  const postRes = mockRes();
-  await fredHandler({ method: 'POST', query: { series: 'M2SL' } }, postRes);
-  assert.equal(postRes.statusCode, 405);
+  const evilRes = mockRes();
+  await fredHandler({ method: 'POST', headers: { origin: 'https://evil.example.com' }, query: { series: 'M2SL' } }, evilRes);
+  assert.equal(evilRes.statusCode, 405);
+  assert.equal(evilRes.headers['Access-Control-Allow-Origin'], undefined);
+  assert.equal(evilRes.headers['Cache-Control'], 'no-store');
 
   const badRes = mockRes();
   await fredHandler({ method: 'GET', query: { series: 'BAD' } }, badRes);
   assert.equal(badRes.statusCode, 400);
+  assert.equal(badRes.headers['Cache-Control'], 'no-store');
 
   const prevKey = process.env.FRED_API_KEY;
   delete process.env.FRED_API_KEY;
@@ -157,15 +169,30 @@ test('api/fred handler validates method, series, and missing FRED_API_KEY', asyn
     const noKeyRes = mockRes();
     await fredHandler({ method: 'GET', query: { series: 'M2SL' } }, noKeyRes);
     assert.equal(noKeyRes.statusCode, 503);
+    assert.equal(noKeyRes.headers['Cache-Control'], 'no-store');
+
+    process.env.FRED_API_KEY = 'test-key';
+    const headRes = mockRes();
+    await fredHandler({ method: 'HEAD', query: { series: 'M2SL' } }, headRes);
+    assert.equal(headRes.statusCode, 200);
+    assert.equal(headRes.ended, true);
+    assert.match(headRes.headers['Cache-Control'], /s-maxage=3600/);
   } finally {
     if (prevKey !== undefined) process.env.FRED_API_KEY = prevKey;
+    else delete process.env.FRED_API_KEY;
   }
 });
 
-test('api/onchain computeOnChainMetrics computes true Delta Cap (Realized Cap - Average Cap)', async () => {
+test('api/onchain supports HEAD, rejects POST with no-store, and computes true Delta Cap', async () => {
+  const headRes = mockRes();
+  await onchainHandler({ method: 'HEAD' }, headRes);
+  assert.equal(headRes.statusCode, 200);
+  assert.equal(headRes.ended, true);
+
   const methodRes = mockRes();
   await onchainHandler({ method: 'POST' }, methodRes);
   assert.equal(methodRes.statusCode, 405);
+  assert.equal(methodRes.headers['Cache-Control'], 'no-store');
 
   const rows = [];
   for (let i = 0; i < 400; i++) {

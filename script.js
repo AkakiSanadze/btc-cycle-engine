@@ -489,6 +489,7 @@ function calcHashRibbons(hrData) {
   const capitulationZones = [];
   let inCap = false;
   let capStart = -1;
+  const validSpan = Math.max(1, n - 60);
   for (let i = 60; i < n; i++) {
     const s30 = calcSMA(vals.slice(0, i + 1), 30);
     const s60 = calcSMA(vals.slice(0, i + 1), 60);
@@ -496,10 +497,13 @@ function calcHashRibbons(hrData) {
     if (s30 < s60 && !inCap) { inCap = true; capStart = i; }
     else if (s30 >= s60 && inCap) {
       inCap = false;
-      capitulationZones.push({ pctStart: (capStart / n) * 100, pctEnd: (i / n) * 100 });
+      capitulationZones.push({
+        pctStart: ((capStart - 60) / validSpan) * 100,
+        pctEnd: ((i - 60) / validSpan) * 100,
+      });
     }
   }
-  if (inCap) capitulationZones.push({ pctStart: (capStart / n) * 100, pctEnd: 100 });
+  if (inCap) capitulationZones.push({ pctStart: ((capStart - 60) / validSpan) * 100, pctEnd: 100 });
 
   return {
     hasData: true,
@@ -1701,6 +1705,7 @@ async function refreshDashboard(forceSlow = false) {
       { name: 'FRED WALCL', ok: Boolean(fedSignal) },
       { name: 'FRED DFII10', ok: Boolean(realYieldSignal) },
       { name: 'Forex DXY', ok: Boolean(dxySignal) },
+      { name: 'Chain Stats', ok: Boolean(chainStats) },
     ]);
 
     lastDashboardState = state;
