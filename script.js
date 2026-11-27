@@ -1,10 +1,11 @@
 // ===== CONFIG =====
 const API = {
   PRICE: 'https://api.coinpaprika.com/v1/tickers/btc-bitcoin',
+  BINANCE_TICKER: 'https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT',
   GLOBAL: 'https://api.coinpaprika.com/v1/global',
   BINANCE_KLINES: 'https://api.binance.com/api/v3/klines',
   HASH_RATE_3D: 'https://mempool.space/api/v1/mining/hashrate/3d',
-  HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/3m',
+  HASH_RATE_3M: 'https://mempool.space/api/v1/mining/hashrate/6m',
   MEMPOOL: 'https://mempool.space/api/mempool',
   USDT: 'https://api.coinpaprika.com/v1/tickers/usdt-tether',
   FOREX: 'https://open.er-api.com/v6/latest/USD',
@@ -42,8 +43,11 @@ const DEFAULT_WEIGHTS = {
 const WEIGHT_STORAGE_KEY = 'btc_cycle_weights_v2';
 const HISTORY_STORAGE_KEY = 'btc_cycle_history_v2';
 const THEME_STORAGE_KEY = 'btc_theme';
+const ALERTS_STORAGE_KEY = 'btc_cycle_alerts';
 const SLOW_TTL_MS = 15 * 60 * 1000;
 const LIVE_REFRESH_MS = 60 * 1000;
+const HISTORY_MIN_INTERVAL_MS = 15 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 10000;
 
 let autoRefreshTimer = null;
 let lastVerdictAction = null;
@@ -71,6 +75,20 @@ function stdDev(arr) {
   if (!arr || arr.length < 2) return 0;
   const m = avg(arr);
   return Math.sqrt(arr.reduce((s, v) => s + (v - m) ** 2, 0) / arr.length);
+}
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
+  return fetch(url, signal ? { ...options, signal } : options);
 }
 
 function fmtPrice(v, decimals = 0) {
@@ -165,7 +183,9 @@ function setTheme(mode) {
 function updateThemeButtons(activeMode) {
   const mode = activeMode || getStoredTheme() || 'system';
   document.querySelectorAll('.theme-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.theme === mode);
+    const isActive = btn.dataset.theme === mode;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
   });
 }
 function initThemeSwitcher() {
@@ -241,8 +261,8 @@ function scoreNUPL(nuplRatio) {
 function scorePuell(puell) {
   return lerpScore(puell, [[0.3, 4], [0.5, 15], [1.0, 38], [2.0, 62], [3.5, 84], [5.0, 97]]);
 }
-function scoreDeltaCapPct(pct) {
-  return lerpScore(pct, [[-20, 4], [0, 15], [25, 40], [50, 68], [70, 92]]);
+function scoreDeltaRatio(ratio) {
+  return lerpScore(ratio, [[0.9, 4], [1.2, 14], [2.0, 35], [3.5, 65], [5.5, 88], [7.5, 97]]);
 }
 
 function calcNUPLProxy(dailyPrices, currentPrice) {
@@ -383,9 +403,11 @@ function calcATHDrawdown(weeklyCandles, currentPrice) {
 // ===== CATEGORY C: HALVING & MINING =====
 function calcHalvingCycle(now = new Date()) {
   const last = HALVINGS[HALVINGS.length - 1];
-  const daysSince = Math.max(0, Math.floor((now - last.date) / 86400000));
-  const weeksSince = Math.floor(daysSince / 7);
+  const rawDays = Math.max(0, Math.floor((now - last.date) / 86400000));
   const totalWeeks = HALVING_ZONES.CYCLE_TOTAL_WEEKS;
+  const rawWeeks = Math.floor(rawDays / 7);
+  const weeksSince = rawWeeks % totalWeeks;
+  const daysSince = rawDays % (totalWeeks * 7);
   const w = weeksSince;
 
   let zone, zoneClass, risk, distanceLabel;
@@ -525,11 +547,28 @@ function calcDXYSignal(dxy) {
   return { value: dxy, signal, risk };
 }
 
+function findValueDaysAgo(series, targetDays) {
+  if (!series || !series.length) return null;
+  const latestTs = Date.parse(series[0].date);
+  if (!isFinite(latestTs)) {
+    return series[series.length - 1].value;
+  }
+  const targetTs = latestTs - targetDays * 86400000;
+  for (let i = 1; i < series.length; i++) {
+    const ts = Date.parse(series[i].date);
+    if (isFinite(ts) && ts <= targetTs) {
+      return series[i].value;
+    }
+  }
+  return series[series.length - 1].value;
+}
+
 function calcRealYieldSignal(ryData) {
-  if (!ryData || ryData.length < 30) return null;
+  if (!ryData || ryData.length < 15) return null;
   const latest = ryData[0].value;
-  const thirtyAgo = ryData[29]?.value ?? ryData[ryData.length - 1].value;
-  const ninetyAgo = ryData[Math.min(89, ryData.length - 1)]?.value ?? ryData[ryData.length - 1].value;
+  const thirtyAgo = findValueDaysAgo(ryData, 30);
+  const ninetyAgo = findValueDaysAgo(ryData, 90);
+  if (thirtyAgo == null || ninetyAgo == null) return null;
   const change30d = latest - thirtyAgo;
   const change90d = latest - ninetyAgo;
 
@@ -544,7 +583,7 @@ function calcRealYieldSignal(ryData) {
 function calcM2Signal(m2Data) {
   if (!m2Data || m2Data.length < 13) return null;
   const latest = m2Data[0].value;
-  const oneYearAgo = m2Data[12]?.value ?? m2Data[m2Data.length - 1].value;
+  const oneYearAgo = findValueDaysAgo(m2Data, 365);
   if (!oneYearAgo) return null;
   const yoyChange = ((latest - oneYearAgo) / oneYearAgo) * 100;
   const signal = yoyChange > 5 ? 'bullish' : yoyChange < 0 ? 'bearish' : 'neutral';
@@ -555,7 +594,7 @@ function calcM2Signal(m2Data) {
 function calcFedBalanceSignal(fedData) {
   if (!fedData || fedData.length < 5) return null;
   const latest = fedData[0].value;
-  const fourWeeksAgo = fedData[4]?.value ?? fedData[fedData.length - 1].value;
+  const fourWeeksAgo = findValueDaysAgo(fedData, 28);
   if (!fourWeeksAgo) return null;
   const monthlyChange = ((latest - fourWeeksAgo) / fourWeeksAgo) * 100;
   const signal = monthlyChange > 0.5 ? 'bullish' : monthlyChange < -0.3 ? 'bearish' : 'neutral';
@@ -763,15 +802,29 @@ async function cachedSlowFetch(key, fetcher, forceSlow = false) {
 }
 
 async function fetchBTCPrice() {
-  const r = await fetch(API.PRICE);
-  if (!r.ok) throw new Error('Price API failed');
-  const d = await r.json();
-  return { price: d.quotes.USD.price, change24h: d.quotes.USD.percent_change_24h };
+  try {
+    const r = await fetchWithTimeout(API.PRICE);
+    if (r.ok) {
+      const d = await r.json();
+      const price = d?.quotes?.USD?.price;
+      if (price && isFinite(price)) {
+        return { price, change24h: d.quotes.USD.percent_change_24h || 0, source: 'CoinPaprika' };
+      }
+    }
+  } catch { /* fall through to Binance ticker failover */ }
+
+  const r2 = await fetchWithTimeout(API.BINANCE_TICKER);
+  if (!r2.ok) throw new Error('Price APIs failed');
+  const d2 = await r2.json();
+  const price = parseFloat(d2.lastPrice);
+  const change24h = parseFloat(d2.priceChangePercent) || 0;
+  if (!isFinite(price) || price <= 0) throw new Error('Invalid Binance price');
+  return { price, change24h, source: 'Binance fallback' };
 }
 
 async function fetchGlobal() {
   try {
-    const r = await fetch(API.GLOBAL);
+    const r = await fetchWithTimeout(API.GLOBAL);
     if (!r.ok) return null;
     const d = await r.json();
     return {
@@ -786,7 +839,7 @@ async function fetchGlobal() {
 
 async function fetchUSDTData() {
   try {
-    const r = await fetch(API.USDT);
+    const r = await fetchWithTimeout(API.USDT);
     if (!r.ok) return null;
     const d = await r.json();
     return { marketCap: d.quotes?.USD?.market_cap || 0, price: d.quotes?.USD?.price || 0 };
@@ -794,13 +847,13 @@ async function fetchUSDTData() {
 }
 
 async function fetchFearGreed() {
-  try { const r = await fetch(API.FEAR_GREED); return r.ok ? await r.json() : null; }
+  try { const r = await fetchWithTimeout(API.FEAR_GREED); return r.ok ? await r.json() : null; }
   catch { return null; }
 }
 
 async function fetchHashRate3D() {
   try {
-    const r = await fetch(API.HASH_RATE_3D);
+    const r = await fetchWithTimeout(API.HASH_RATE_3D);
     if (!r.ok) return 0;
     const d = await r.json();
     return d.currentHashrate ? Math.round(d.currentHashrate / 1e9) : 0;
@@ -808,15 +861,15 @@ async function fetchHashRate3D() {
 }
 
 async function fetchMempoolSafe() {
-  try { const r = await fetch(API.MEMPOOL); return r.ok ? await r.json() : null; }
+  try { const r = await fetchWithTimeout(API.MEMPOOL); return r.ok ? await r.json() : null; }
   catch { return null; }
 }
 
 async function fetchFuturesData() {
   try {
     const [fundRes, oiRes, lsRes, takerRes] = await Promise.all([
-      fetch(API.FUNDING_RATE), fetch(API.OPEN_INTEREST),
-      fetch(API.LS_RATIO), fetch(API.TAKER_BS),
+      fetchWithTimeout(API.FUNDING_RATE), fetchWithTimeout(API.OPEN_INTEREST),
+      fetchWithTimeout(API.LS_RATIO), fetchWithTimeout(API.TAKER_BS),
     ]);
     const funding = fundRes.ok ? await fundRes.json() : null;
     const oi = oiRes.ok ? await oiRes.json() : null;
@@ -840,14 +893,14 @@ async function fetchFuturesData() {
 
 async function fetchDailyCandles(minDays = 1500) {
   const limit = Math.min(minDays, 1000);
-  const r = await fetch(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&limit=${limit}`);
+  const r = await fetchWithTimeout(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&limit=${limit}`);
   if (!r.ok) return [];
   const d = await r.json();
   let candles = d.map(k => ({ t: k[0], h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]), v: parseFloat(k[5]) }));
   if (minDays > 1000 && candles.length === 1000) {
     const endTime = candles[0].t - 1;
     const remaining = Math.min(minDays - 1000, 1000);
-    const r2 = await fetch(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&endTime=${endTime}&limit=${remaining}`);
+    const r2 = await fetchWithTimeout(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1d&endTime=${endTime}&limit=${remaining}`);
     if (r2.ok) {
       const d2 = await r2.json();
       const older = d2.map(k => ({ t: k[0], h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]), v: parseFloat(k[5]) }));
@@ -859,7 +912,7 @@ async function fetchDailyCandles(minDays = 1500) {
 
 async function fetchWeeklyCandles(limit = 500) {
   try {
-    const r = await fetch(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1w&limit=${limit}`);
+    const r = await fetchWithTimeout(`${API.BINANCE_KLINES}?symbol=BTCUSDT&interval=1w&limit=${limit}`);
     if (!r.ok) return [];
     const d = await r.json();
     return d.map(k => ({ t: k[0], h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]), v: parseFloat(k[5]) }));
@@ -868,7 +921,7 @@ async function fetchWeeklyCandles(limit = 500) {
 
 async function fetchOnChain() {
   try {
-    const r = await fetch(API.ONCHAIN);
+    const r = await fetchWithTimeout(API.ONCHAIN, {}, 12000);
     if (!r.ok) return null;
     const d = await r.json();
     return d.success ? d : null;
@@ -877,7 +930,7 @@ async function fetchOnChain() {
 
 async function fetchHashRate3MFull() {
   try {
-    const r = await fetch(API.HASH_RATE_3M);
+    const r = await fetchWithTimeout(API.HASH_RATE_3M);
     if (!r.ok) return null;
     const d = await r.json();
     return {
@@ -889,7 +942,7 @@ async function fetchHashRate3MFull() {
 
 async function fetchChainStats() {
   try {
-    const r = await fetch(API.CHAIN_STATS);
+    const r = await fetchWithTimeout(API.CHAIN_STATS);
     if (!r.ok) return null;
     const d = await r.json();
     return {
@@ -901,7 +954,7 @@ async function fetchChainStats() {
 
 async function fetchDXY() {
   try {
-    const r = await fetch(API.FOREX);
+    const r = await fetchWithTimeout(API.FOREX);
     if (!r.ok) return null;
     const d = await r.json();
     return computeDXYFromRates(d.rates);
@@ -910,7 +963,7 @@ async function fetchDXY() {
 
 async function fetchFredSeries(series) {
   try {
-    const r = await fetch(API.FRED(series));
+    const r = await fetchWithTimeout(API.FRED(series));
     if (!r.ok) return null;
     const d = await r.json();
     return (d.observations || [])
@@ -924,16 +977,54 @@ function getHistory() {
   try { return JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]'); }
   catch { return []; }
 }
-function saveHistory(entry) {
+function shouldSaveHistory(prevEntry, nextEntry, forceSlow = false) {
+  if (!prevEntry) return true;
+  if (forceSlow) return true;
+  if (prevEntry.action !== nextEntry.action) return true;
+  if (Math.abs((nextEntry.risk ?? 0) - (prevEntry.risk ?? 0)) >= 2) return true;
+  if ((nextEntry.time - prevEntry.time) >= HISTORY_MIN_INTERVAL_MS) return true;
+  return false;
+}
+function saveHistory(entry, forceSlow = false) {
   try {
     const h = getHistory();
+    if (!shouldSaveHistory(h[0], entry, forceSlow)) return false;
     h.unshift(entry);
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(h.slice(0, 30)));
-  } catch { /* ignore */ }
+    return true;
+  } catch { return false; }
 }
 function clearHistory() {
   try { localStorage.removeItem(HISTORY_STORAGE_KEY); } catch { /* ignore */ }
   renderHistory();
+}
+function exportHistoryCSV() {
+  const h = getHistory();
+  if (!h.length) {
+    showToast('neutral', 'No History', 'Wait for at least one snapshot before exporting');
+    return;
+  }
+  const headers = ['Timestamp', 'Price_USD', 'Cycle_Risk', 'Verdict', 'MVRV_Z', 'NUPL_Pct', '200W_Multiple', 'Tactical'];
+  const rows = h.map(e => [
+    new Date(e.time).toISOString(),
+    e.price != null ? Number(e.price).toFixed(2) : '',
+    e.risk ?? '',
+    e.action ?? '',
+    e.mvrvZ != null ? e.mvrvZ.toFixed(2) : '',
+    e.nuplPct != null ? e.nuplPct.toFixed(1) : '',
+    e.wma200Mult != null ? e.wma200Mult.toFixed(2) : '',
+    e.tactical ?? '',
+  ]);
+  const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `btc-cycle-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 function renderHistory() {
@@ -944,40 +1035,106 @@ function renderHistory() {
     tb.innerHTML = '<tr><td colspan="8" class="empty-state">No snapshots yet — awaiting data</td></tr>';
     return;
   }
-  tb.innerHTML = h.map(e => `
+  tb.innerHTML = h.map(e => {
+    const zoneClass = escapeHtml(e.zoneClass || 'hold');
+    const action = escapeHtml(e.action || 'HOLD');
+    const tactical = escapeHtml(e.tactical || 'NEUTRAL');
+    const tacticalCls = escapeHtml((e.tactical || 'neutral').toLowerCase());
+    return `
     <tr>
-      <td>${fmtTime(e.time)}</td>
-      <td>${fmtPrice(e.price)}</td>
-      <td>${e.risk}%</td>
-      <td><span class="signal-badge ${e.zoneClass}">${e.action}</span></td>
+      <td>${escapeHtml(fmtTime(e.time))}</td>
+      <td>${escapeHtml(fmtPrice(e.price))}</td>
+      <td>${escapeHtml(e.risk)}%</td>
+      <td><span class="signal-badge ${zoneClass}">${action}</span></td>
       <td>${e.mvrvZ != null ? e.mvrvZ.toFixed(2) : '—'}</td>
       <td>${e.nuplPct != null ? e.nuplPct.toFixed(1) + '%' : '—'}</td>
       <td>${e.wma200Mult != null ? e.wma200Mult.toFixed(2) + '×' : '—'}</td>
-      <td><span class="tactical-pill ${(e.tactical || 'neutral').toLowerCase()}">${e.tactical || 'NEUTRAL'}</span></td>
+      <td><span class="tactical-pill ${tacticalCls}">${tactical}</span></td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // ===== TOASTS & NOTIFICATIONS =====
 function showToast(type, title, msg) {
   const c = $('toastContainer');
   if (!c) return;
+  const safeType = ['bullish', 'bearish', 'neutral'].includes(type) ? type : 'neutral';
   const t = document.createElement('div');
-  t.className = 'toast ' + type;
-  const icon = type === 'bullish' ? '🟢' : type === 'bearish' ? '🔴' : '⚪';
-  t.innerHTML = `<div>${icon}</div><div><div class="toast-title">${title}</div><div class="toast-msg">${msg}</div></div>`;
+  t.className = 'toast ' + safeType;
+  const icon = safeType === 'bullish' ? '🟢' : safeType === 'bearish' ? '🔴' : '⚪';
+  t.innerHTML = `<div>${icon}</div><div><div class="toast-title">${escapeHtml(title)}</div><div class="toast-msg">${escapeHtml(msg)}</div></div>`;
   c.appendChild(t);
   setTimeout(() => t.remove(), 4500);
 }
 
+function getAlertsEnabled() {
+  try { return localStorage.getItem(ALERTS_STORAGE_KEY) === '1'; } catch { return false; }
+}
+function updateAlertsButtonUI() {
+  const btn = $('alertsBtn');
+  if (!btn) return;
+  const enabled = getAlertsEnabled() && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+  btn.classList.toggle('active', enabled);
+  btn.setAttribute('aria-pressed', String(enabled));
+  btn.title = enabled ? 'Verdict alerts enabled (click to disable)' : 'Enable verdict change browser alerts';
+}
+async function toggleAlerts() {
+  if (getAlertsEnabled()) {
+    try { localStorage.removeItem(ALERTS_STORAGE_KEY); } catch { /* ignore */ }
+    updateAlertsButtonUI();
+    showToast('neutral', 'Alerts Disabled', 'Browser verdict change alerts turned off');
+    return;
+  }
+  if (typeof Notification === 'undefined') {
+    showToast('neutral', 'Unsupported', 'Browser notifications are not supported here');
+    return;
+  }
+  const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (perm === 'granted') {
+    try { localStorage.setItem(ALERTS_STORAGE_KEY, '1'); } catch { /* ignore */ }
+    updateAlertsButtonUI();
+    showToast('bullish', 'Alerts Enabled', 'You will be notified when 4-Year Cycle Verdict changes');
+  } else {
+    showToast('bearish', 'Permission Denied', 'Allow notifications in browser settings to enable alerts');
+  }
+}
+
 function notifyVerdictChange(action, risk) {
   if (lastVerdictAction === null) { lastVerdictAction = action; return; }
-  if (action !== lastVerdictAction && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+  if (action !== lastVerdictAction && getAlertsEnabled() && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     new Notification(`BTC Cycle Verdict: ${action}`, {
-      body: `Cycle Risk is now ${risk}% (${action})`,
+      body: `Cycle Risk is now ${risk}/100 (${action})`,
     });
   }
   lastVerdictAction = action;
+}
+
+// ===== FEED HEALTH =====
+function computeFeedHealth(checks) {
+  const total = checks.length;
+  const live = checks.filter(c => c.ok && !c.fallback).length;
+  const fallbacks = checks.filter(c => c.ok && c.fallback).map(c => c.name);
+  const failed = checks.filter(c => !c.ok).map(c => c.name);
+  return { total, live, fallbacks, failed, allHealthy: failed.length === 0 && fallbacks.length === 0 };
+}
+
+function renderFeedHealth(health) {
+  const el = $('feedHealthBadge');
+  if (!el || !health) return;
+  if (health.allHealthy) {
+    el.textContent = `Feeds: ${health.live}/${health.total} live`;
+    el.className = 'feed-health-badge ok';
+    el.title = `All ${health.total} live & macro data feeds operational`;
+  } else {
+    const issues = [
+      ...health.fallbacks.map(n => `${n} (proxy/fallback)`),
+      ...health.failed.map(n => `${n} (unavailable)`),
+    ];
+    el.textContent = `Feeds: ${health.live}/${health.total} live`;
+    el.className = 'feed-health-badge degraded';
+    el.title = `Degraded feeds: ${issues.join(', ')}`;
+  }
 }
 
 // ===== RENDER HELPERS =====
@@ -1022,7 +1179,7 @@ function renderCycleVerdictUI(verdict) {
       const valStr = c.score != null ? Math.round(c.score) : '—';
       const cls = c.score == null ? 'neutral' : riskClass(c.score);
       const disabledNote = c.weight === 0 ? ' (off)' : '';
-      return `<span class="cycle-ind ${cls}">${c.short}: ${valStr}${disabledNote}</span>`;
+      return `<span class="cycle-ind ${escapeHtml(cls)}">${escapeHtml(c.short)}: ${escapeHtml(valStr)}${escapeHtml(disabledNote)}</span>`;
     }).join('');
   }
 
@@ -1035,10 +1192,10 @@ function renderCycleVerdictUI(verdict) {
       const subNames = c.items.filter(i => i.risk != null).map(i => `${i.name} (${Math.round(i.risk)})`).join(' · ');
       return `<div class="signal-factor">
         <div>
-          <div class="factor-name">${c.label} · ${c.sharePct.toFixed(0)}% weight</div>
-          <div class="factor-meta">${subNames || 'No data'}</div>
+          <div class="factor-name">${escapeHtml(c.label)} · ${c.sharePct.toFixed(0)}% weight</div>
+          <div class="factor-meta">${escapeHtml(subNames || 'No data')}</div>
         </div>
-        <span class="factor-score ${cls}">${catScoreStr} (+${contribPts})</span>
+        <span class="factor-score ${escapeHtml(cls)}">${escapeHtml(catScoreStr)} (+${escapeHtml(contribPts)})</span>
       </div>`;
     }).join('');
   }
@@ -1148,10 +1305,11 @@ function renderUI(state) {
     setHeatFill('puellFill', puellMultiple.risk);
   }
   if (deltaCap?.hasData) {
-    const billions = deltaCap.value / 1e9;
-    $('deltaCapValue').textContent = `${deltaCap.value >= 0 ? '+' : '-'}$${Math.abs(billions).toFixed(1)}B`;
+    const capBillions = (deltaCap.value || 0) / 1e9;
+    $('deltaCapValue').textContent = deltaCap.deltaPrice > 0 ? fmtPrice(deltaCap.deltaPrice) : `$${capBillions.toFixed(1)}B`;
     $('deltaCapValue').className = 'onchain-value ' + deltaCap.signal;
-    $('deltaCapSub').textContent = `${deltaCap.pct.toFixed(1)}% of Market Cap`;
+    const ratioStr = deltaCap.ratio != null && isFinite(deltaCap.ratio) ? `${deltaCap.ratio.toFixed(2)}× Price/Delta` : 'Delta floor';
+    $('deltaCapSub').textContent = `${ratioStr} · Cap $${capBillions.toFixed(1)}B`;
     setHeatFill('deltaCapFill', deltaCap.risk);
   } else {
     $('deltaCapValue').textContent = '—';
@@ -1334,7 +1492,7 @@ function renderWeightsPanel() {
         <span class="weight-label">${item.label}</span>
         <span class="weight-value" id="wv-${item.key}">${val}</span>
       </div>
-      <input type="range" class="weight-slider" data-key="${item.key}" min="0" max="50" value="${val}" aria-label="${item.label} weight">
+      <input type="range" class="weight-slider" data-key="${item.key}" min="0" max="50" value="${val}" aria-label="${item.label} weight" aria-valuetext="${val}">
     </div>`;
   }).join('');
 
@@ -1343,6 +1501,7 @@ function renderWeightsPanel() {
       const next = getWeights();
       next[sl.dataset.key] = parseInt(sl.value, 10);
       saveWeights(next);
+      sl.setAttribute('aria-valuetext', sl.value);
       const valEl = $('wv-' + sl.dataset.key);
       if (valEl) valEl.textContent = sl.value;
       recomputeAndRenderCycleVerdict();
@@ -1471,13 +1630,14 @@ async function refreshDashboard(forceSlow = false) {
         risk: scorePuell(pVal),
         source: 'CoinMetrics',
       };
-      const dcPct = m.deltaCap?.pct;
+      const dcRatio = m.deltaCap?.ratio;
       deltaCap = {
-        hasData: m.deltaCap?.value != null && isFinite(dcPct),
+        hasData: m.deltaCap?.value != null && dcRatio != null && isFinite(dcRatio),
         value: m.deltaCap?.value,
-        pct: dcPct,
+        deltaPrice: m.deltaCap?.deltaPrice || 0,
+        ratio: dcRatio,
         signal: m.deltaCap?.signal || 'neutral',
-        risk: scoreDeltaCapPct(dcPct),
+        risk: scoreDeltaRatio(dcRatio),
       };
       txCount = {
         hasData: (m.txCount?.value || 0) > 0,
@@ -1525,9 +1685,27 @@ async function refreshDashboard(forceSlow = false) {
 
     state.verdict = calcCycleRisk(state, getWeights());
     state.tactical = calcTacticalTiming({ fearGreed, rsiDaily, rsiWeekly, divergence, futuresData, usdtDominance });
+    state.feedHealth = computeFeedHealth([
+      { name: 'Price', ok: true, fallback: priceRes.value.source !== 'CoinPaprika' },
+      { name: 'Global Cap', ok: Boolean(globalData) },
+      { name: 'USDT Cap', ok: Boolean(usdtData) },
+      { name: 'Fear & Greed', ok: Boolean(fearGreed) },
+      { name: 'Hashrate 3D', ok: hashNum > 0 },
+      { name: 'Mempool', ok: mempoolCount != null },
+      { name: 'Binance Futures', ok: Boolean(futuresData) },
+      { name: 'Daily Candles', ok: dailyCandles.length > 0 },
+      { name: 'Weekly Candles', ok: weeklyCandles.length > 0 },
+      { name: 'On-Chain', ok: Boolean(onchainData?.success), fallback: !onchainData?.success && dailyPrices.length >= 365 },
+      { name: 'Hash Ribbons', ok: Boolean(hr3mFull?.hashrates?.length) },
+      { name: 'FRED M2', ok: Boolean(m2Signal) },
+      { name: 'FRED WALCL', ok: Boolean(fedSignal) },
+      { name: 'FRED DFII10', ok: Boolean(realYieldSignal) },
+      { name: 'Forex DXY', ok: Boolean(dxySignal) },
+    ]);
 
     lastDashboardState = state;
     renderUI(state);
+    renderFeedHealth(state.feedHealth);
     notifyVerdictChange(state.verdict.action, state.verdict.cycleRisk);
 
     saveHistory({
@@ -1540,7 +1718,7 @@ async function refreshDashboard(forceSlow = false) {
       nuplPct: nupl?.hasData ? nupl.valuePct : null,
       wma200Mult: wma200?.hasData ? wma200.multiple : null,
       tactical: state.tactical.label,
-    });
+    }, forceSlow);
     renderHistory();
 
     if (forceSlow) showToast('neutral', 'Refreshed', 'All live, on-chain & macro caches updated');
@@ -1605,6 +1783,8 @@ function setupKeyboardShortcuts() {
 // ===== BOOTSTRAP (BROWSER ONLY) =====
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   $('refreshBtn')?.addEventListener('click', () => refreshDashboard(true));
+  $('alertsBtn')?.addEventListener('click', toggleAlerts);
+  $('exportHistoryBtn')?.addEventListener('click', exportHistoryCSV);
   $('clearHistoryBtn')?.addEventListener('click', clearHistory);
   $('resetWeightsBtn')?.addEventListener('click', () => {
     saveWeights(resetWeights());
@@ -1635,6 +1815,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   window.addEventListener('themechange', initTradingView);
 
   initThemeSwitcher();
+  updateAlertsButtonUI();
   renderWeightsPanel();
   renderHistory();
   setupHelpDialogFallback();
@@ -1648,7 +1829,11 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     DEFAULT_WEIGHTS,
     HALVING_ZONES,
+    HISTORY_MIN_INTERVAL_MS,
     lerpScore,
+    escapeHtml,
+    findValueDaysAgo,
+    scoreDeltaRatio,
     computeDXYFromRates,
     calc200WMA,
     calcPiCycle,
@@ -1659,8 +1844,13 @@ if (typeof module !== 'undefined' && module.exports) {
     calcHalvingCycle,
     calcHashRibbons,
     calcDifficultyFromSeries,
+    calcRealYieldSignal,
+    calcM2Signal,
+    calcFedBalanceSignal,
     calcCycleRisk,
     calcTacticalTiming,
     getCycleVerdictMeta,
+    shouldSaveHistory,
+    computeFeedHealth,
   };
 }

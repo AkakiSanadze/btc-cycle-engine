@@ -19,7 +19,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <div class="app-viewport">
@@ -32,14 +32,16 @@
         </div>
       </div>
       <div class="header-actions">
+        <span class="feed-health-badge" id="feedHealthBadge" title="Checking data feeds…">Feeds: —</span>
         <span class="last-updated" id="lastUpdated">—</span>
+        <button id="alertsBtn" class="btn btn-sm" type="button" title="Toggle verdict change browser alerts" aria-pressed="false" aria-label="Toggle verdict alerts">🔔</button>
         <button id="refreshBtn" class="btn" type="button" title="Force full refresh (R)" aria-label="Refresh data">
           <span class="refresh-icon">⟳</span>
         </button>
         <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Theme">
-          <button class="theme-btn" type="button" data-theme="dark" title="Dark theme">🌙</button>
-          <button class="theme-btn" type="button" data-theme="light" title="Light theme">☀️</button>
-          <button class="theme-btn" type="button" data-theme="system" title="System preference">💻</button>
+          <button class="theme-btn" type="button" data-theme="dark" title="Dark theme" aria-pressed="false">🌙</button>
+          <button class="theme-btn" type="button" data-theme="light" title="Light theme" aria-pressed="false">☀️</button>
+          <button class="theme-btn" type="button" data-theme="system" title="System preference" aria-pressed="false">💻</button>
         </div>
       </div>
     </header>
@@ -52,7 +54,7 @@
             <div class="metric-change" id="priceChange">—</div>
           </div>
           <div class="metric-right">
-            <div class="metric-value" id="priceValue">—</div>
+            <div class="metric-value" id="priceValue" aria-live="polite">—</div>
             <div class="metric-sub" id="athDrawdownMini">—</div>
           </div>
         </div>
@@ -63,7 +65,7 @@
             <div class="metric-strength" id="cycleRiskScore">Cycle Risk: —</div>
           </div>
           <div class="metric-right">
-            <div class="metric-signal waiting" id="cycleActionValue">WAITING</div>
+            <div class="metric-signal waiting" id="cycleActionValue" aria-live="polite">WAITING</div>
           </div>
         </div>
 
@@ -241,7 +243,7 @@
         </div>
 
         <div class="onchain-card">
-          <div class="onchain-label">Delta Cap <span class="onchain-proxy">(Mkt − Realized)</span></div>
+          <div class="onchain-label">Delta Cap <span class="onchain-proxy">(Realized − Avg Cap)</span></div>
           <div class="onchain-value" id="deltaCapValue">—</div>
           <div class="onchain-sub" id="deltaCapSub">—</div>
           <div class="onchain-bar"><div class="onchain-fill" id="deltaCapFill" style="width:0%"></div></div>
@@ -488,7 +490,10 @@
     <section class="dashboard-section history-section" id="historySection">
       <div class="section-header">
         <h2>📜 Cycle Snapshot History</h2>
-        <button class="btn btn-sm" id="clearHistoryBtn" type="button">Clear</button>
+        <div class="history-actions">
+          <button class="btn btn-sm" id="exportHistoryBtn" type="button">Export CSV</button>
+          <button class="btn btn-sm" id="clearHistoryBtn" type="button">Clear</button>
+        </div>
       </div>
       <div class="history-table-wrapper">
         <table class="history-table">
@@ -535,6 +540,6 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://s3.tradingview.com/tv.js"></script>
-  <script src="script.js?v=9"></script>
+  <script src="script.js?v=11"></script>
 </body>
 </html>
